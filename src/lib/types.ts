@@ -36,6 +36,8 @@ export interface MatchedMovie {
   isRecommendation?: boolean;
   director?: string;
   cast?: string[];
+  directorUrls?: Record<string, string>;
+  castUrls?: Record<string, string>;
 }
 
 export interface PersonSynergy {
@@ -44,6 +46,7 @@ export interface PersonSynergy {
   averageRating: number;
   sharedFilmsCount: number;
   filmTitles: string[];
+  letterboxdUrl?: string;
   isFallback?: boolean;
 }
 

@@ -9,29 +9,12 @@
  * ============================================================================
  */
 
-import { MatchedMovie } from "./types";
+import { MatchedMovie, PersonSynergy, CinemaSynergyResult } from "./types";
 
 export interface MovieCredits {
   director?: string;
   cast: string[];
   year?: number;
-}
-
-export interface PersonSynergy {
-  name: string;
-  role: "director" | "actor";
-  averageRating: number;
-  sharedFilmsCount: number;
-  filmTitles: string[];
-  isFallback?: boolean;
-}
-
-export interface CinemaSynergyResult {
-  unifyingDirector: PersonSynergy | null;
-  unifyingActor: PersonSynergy | null;
-  totalSharedFilms: number;
-  hasReliableDirector: boolean;
-  hasReliableActor: boolean;
 }
 
 // Film verilerini normalleştiren yardımcı anahtar üretici
@@ -565,6 +548,7 @@ export function computeCinemaSynergy(sharedMovies: MatchedMovie[]): CinemaSynerg
     name: string;
     ratings: number[];
     filmTitles: string[];
+    letterboxdUrl?: string;
   }
 
   const directorMap = new Map<string, StatCollector>();
@@ -589,33 +573,46 @@ export function computeCinemaSynergy(sharedMovies: MatchedMovie[]): CinemaSynerg
       movieScore = 3.5;
     }
 
-    // Yönetmen kaydı (letterboxd/veritabanı director string)
+    // Yönetmen kaydı (gerçek Letterboxd sameAs URL'si varsa aynı adlı kişileri birbirine karıştırmaz)
     if (credits.director) {
-      // İkili yönetmenleri (örn: "Joel Coen & Ethan Coen") tek tek ayrıştır
       const directors = credits.director
         .split(/\s*&\s*|\s+and\s+|\s*,\s*/)
         .map((d) => d.trim())
         .filter(Boolean);
 
-      const distinctDirectors = Array.from(new Set(directors));
-      for (const dName of distinctDirectors) {
-        if (!directorMap.has(dName)) {
-          directorMap.set(dName, { name: dName, ratings: [], filmTitles: [] });
+      const seenDirKeys = new Set<string>();
+      for (const dName of directors) {
+        const dUrl = movie.directorUrls?.[dName];
+        const mapKey = dUrl || dName;
+        if (seenDirKeys.has(mapKey)) continue;
+        seenDirKeys.add(mapKey);
+
+        if (!directorMap.has(mapKey)) {
+          directorMap.set(mapKey, { name: dName, ratings: [], filmTitles: [], letterboxdUrl: dUrl });
         }
-        const dStat = directorMap.get(dName)!;
+        const dStat = directorMap.get(mapKey)!;
+        if (!dStat.letterboxdUrl && dUrl) dStat.letterboxdUrl = dUrl;
         dStat.ratings.push(movieScore);
         dStat.filmTitles.push(movie.filmTitle);
       }
     }
 
-    // Oyuncu kaydı (aynı filmde aynı oyuncu bir kez sayılır)
+    // Oyuncu kaydı (gerçek Letterboxd sameAs URL'si varsa aynı adlı oyuncuları ayırır)
     if (credits.cast && credits.cast.length > 0) {
-      const distinctCast = Array.from(new Set(credits.cast.map((c) => c.trim()).filter(Boolean)));
-      for (const aName of distinctCast) {
-        if (!actorMap.has(aName)) {
-          actorMap.set(aName, { name: aName, ratings: [], filmTitles: [] });
+      const seenActorKeys = new Set<string>();
+      for (const rawActor of credits.cast) {
+        const aName = rawActor.trim();
+        if (!aName) continue;
+        const aUrl = movie.castUrls?.[aName];
+        const mapKey = aUrl || aName;
+        if (seenActorKeys.has(mapKey)) continue;
+        seenActorKeys.add(mapKey);
+
+        if (!actorMap.has(mapKey)) {
+          actorMap.set(mapKey, { name: aName, ratings: [], filmTitles: [], letterboxdUrl: aUrl });
         }
-        const aStat = actorMap.get(aName)!;
+        const aStat = actorMap.get(mapKey)!;
+        if (!aStat.letterboxdUrl && aUrl) aStat.letterboxdUrl = aUrl;
         aStat.ratings.push(movieScore);
         aStat.filmTitles.push(movie.filmTitle);
       }
@@ -633,6 +630,7 @@ export function computeCinemaSynergy(sharedMovies: MatchedMovie[]): CinemaSynerg
       averageRating: Math.round(avg * 10) / 10,
       sharedFilmsCount: stat.ratings.length,
       filmTitles: stat.filmTitles,
+      letterboxdUrl: stat.letterboxdUrl,
     };
   });
 
@@ -670,6 +668,7 @@ export function computeCinemaSynergy(sharedMovies: MatchedMovie[]): CinemaSynerg
       averageRating: Math.round(avg * 10) / 10,
       sharedFilmsCount: stat.ratings.length,
       filmTitles: stat.filmTitles,
+      letterboxdUrl: stat.letterboxdUrl,
     };
   });
 

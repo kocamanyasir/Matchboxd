@@ -1,10 +1,13 @@
-import { LetterboxdItem } from "./types";
+import { LetterboxdItem, WatchlistItem } from "./types";
 // [b1] Eşzamanlılık ve bellek yönetimi kuyruğu
 import { b1WithBrowserLock } from "./b1-cache";
 import {
   resolveUsernameAsync,
   parseProfileDetailsFromHtml,
   parseFilmsFromHtml,
+  parseWatchlistHtml,
+  parseFilmMetadataFromHtml,
+  LetterboxdFilmMetadata,
   fetchUserFilms,
   fetchRssItems,
   parseTotalFilmsCount,
@@ -26,10 +29,210 @@ export interface UserFilmsScrapeResult {
   profileDetails: { displayName: string; avatarUrl?: string };
 }
 
+let cachedPuppeteerExtraPromise: Promise<any> | null = null;
+
+async function getPuppeteerExtra() {
+  if (!cachedPuppeteerExtraPromise) {
+    cachedPuppeteerExtraPromise = (async () => {
+      const puppeteerExtra = (await import("puppeteer-extra")).default;
+      const StealthPlugin = (await import("puppeteer-extra-plugin-stealth")).default;
+      puppeteerExtra.use(StealthPlugin());
+      return puppeteerExtra;
+    })();
+  }
+  return cachedPuppeteerExtraPromise;
+}
+
+const BLOCKED_RESOURCE_TYPES = new Set(["image", "stylesheet", "font", "media"]);
+const BLOCKED_URL_PATTERNS = [
+  "googletagmanager.com",
+  "google-analytics.com",
+  "doubleclick.net",
+  "googlesyndication.com",
+  "scorecardresearch.com",
+  "facebook.net",
+  "amazon-adsystem.com",
+];
+
+async function configureFastPage(page: any): Promise<void> {
+  await page.setViewport({ width: 1280, height: 800 });
+  await page.setRequestInterception(true);
+  page.on("request", (req: any) => {
+    const resourceType = req.resourceType();
+    if (BLOCKED_RESOURCE_TYPES.has(resourceType)) {
+      req.abort().catch(() => {});
+      return;
+    }
+    const url = req.url();
+    if (BLOCKED_URL_PATTERNS.some((pattern) => url.includes(pattern))) {
+      req.abort().catch(() => {});
+      return;
+    }
+    req.continue().catch(() => {});
+  });
+}
+
+async function extractFilmsFromDom(page: any): Promise<ScrapedFilm[]> {
+  return page.evaluate((defaultPoster: string) => {
+    let items = Array.from(document.querySelectorAll("li.griditem, ul.poster-list > li, li.poster-container"));
+    if (items.length === 0) {
+      items = Array.from(document.querySelectorAll("div.film-poster"));
+    }
+
+    return items
+      .map((el) => {
+        const reactComp = el.querySelector(".react-component") || el;
+        const posterDiv = el.classList.contains("film-poster")
+          ? el
+          : (el.querySelector(".film-poster") || reactComp);
+        const img = el.querySelector("img");
+
+        const slug =
+          el.querySelector("a")?.getAttribute("href")?.match(/\/film\/([^\/]+)\//)?.[1] ||
+          posterDiv.getAttribute("data-target-link")?.match(/\/film\/([^\/]+)\//)?.[1] ||
+          reactComp.getAttribute("data-item-slug") ||
+          reactComp.getAttribute("data-film-slug") ||
+          posterDiv.getAttribute("data-film-slug") ||
+          posterDiv.getAttribute("data-item-slug") ||
+          el.getAttribute("data-film-slug") ||
+          el.getAttribute("data-item-slug") ||
+          "";
+
+        const name =
+          reactComp.getAttribute("data-item-full-display-name") ||
+          reactComp.getAttribute("data-item-name") ||
+          img?.getAttribute("alt") ||
+          posterDiv.getAttribute("data-film-name") ||
+          posterDiv.getAttribute("data-item-name") ||
+          "";
+
+        const yearAttr =
+          reactComp.getAttribute("data-film-release-year") ||
+          reactComp.getAttribute("data-release-year") ||
+          reactComp.getAttribute("data-item-release-year") ||
+          posterDiv.getAttribute("data-film-release-year") ||
+          posterDiv.getAttribute("data-release-year") ||
+          el.getAttribute("data-film-release-year") ||
+          el.getAttribute("data-release-year") ||
+          el.getAttribute("data-year") ||
+          "";
+
+        let year: number | undefined = undefined;
+        if (/^\d{4}$/.test(yearAttr)) {
+          year = parseInt(yearAttr, 10);
+        } else {
+          const nameYearMatch = name.match(/\((\d{4})\)/);
+          if (nameYearMatch) {
+            year = parseInt(nameYearMatch[1], 10);
+          } else {
+            const slugYearMatch = slug.match(/-(\d{4})$/);
+            if (slugYearMatch) {
+              year = parseInt(slugYearMatch[1], 10);
+            }
+          }
+        }
+
+        const candidateSources = [
+          (img?.getAttribute("srcset") || img?.srcset)?.split(",")[0]?.trim().split(" ")[0]?.trim(),
+          img?.getAttribute("data-original"),
+          img?.getAttribute("data-src"),
+          img?.getAttribute("src"),
+        ];
+
+        let posterUrl: string | null = null;
+        for (const c of candidateSources) {
+          if (
+            c &&
+            !c.includes("empty-poster") &&
+            !c.includes("spacer.gif") &&
+            !c.includes("transparent.gif") &&
+            !c.includes("/avatar/") &&
+            !c.startsWith("data:image")
+          ) {
+            posterUrl = c.trim();
+            break;
+          }
+        }
+
+        if (posterUrl && posterUrl.startsWith("//")) {
+          posterUrl = "https:" + posterUrl;
+        }
+
+        if (posterUrl && posterUrl.includes("a.ltrbxd.com/resized/")) {
+          posterUrl = posterUrl.replace(/-\d+-\d+-\d+-\d+-crop\./, "-0-500-0-750-crop.");
+        }
+
+        // DOM'da gerçek afiş yoksa tahmini URL üretme; defaultPoster bırak ki
+        // ensureAuthenticPosters Letterboxd'nin resmi afişini eksiksiz çeksin.
+        const finalPoster = posterUrl || defaultPoster;
+
+        const ratingEl = el.querySelector('.rating, [class*="rated-"], .poster-viewingdata');
+        let rating = 0;
+        if (ratingEl) {
+          const match =
+            ratingEl.className.match(/rated-(\d+)/) ||
+            ratingEl.querySelector('[class*="rated-"]')?.className.match(/rated-(\d+)/);
+          if (match) {
+            rating = parseInt(match[1], 10) / 2;
+          } else {
+            const starText = ratingEl.textContent || "";
+            const fullStars = (starText.match(/★/g) || []).length;
+            const halfStar = /½/.test(starText) ? 0.5 : 0;
+            if (fullStars > 0 || halfStar > 0) {
+              rating = fullStars + halfStar;
+            }
+          }
+        }
+
+        return { slug: slug.trim().toLowerCase(), name, poster: finalPoster, rating, year };
+      })
+      .filter((f) => Boolean(f.slug));
+  }, LETTERBOXD_DEFAULT_POSTER);
+}
+
+function checkProfileErrors(html: string, cleanUsername: string): void {
+  if (
+    html.includes("This profile is private") ||
+    html.includes("This member’s profile is private") ||
+    html.includes("This member's profile is private") ||
+    html.includes("profile-message-private")
+  ) {
+    throw new Error(`@${cleanUsername} profili gizlidir.`);
+  }
+
+  if (
+    html.includes("Page not found") &&
+    (html.includes("Sorry, we can’t find the page") || html.includes("Sorry, we can't find the page"))
+  ) {
+    throw new Error(`@${cleanUsername} profili bulunamadı.`);
+  }
+}
+
+function detectPagesToFetch(html: string, cleanUsername: string, maxPagesCap: number): number {
+  const parsedCount = parseTotalFilmsCount(html, cleanUsername);
+  const countBasedPages = parsedCount && parsedCount > 0 ? Math.ceil(parsedCount / 72) : 1;
+
+  const pageMatches = Array.from(html.matchAll(/\/films\/page\/(\d+)\//gi));
+  const pageNums = pageMatches.map((m) => parseInt(m[1], 10)).filter((n) => !isNaN(n));
+  const maxPaginationPage = pageNums.length > 0 ? Math.max(...pageNums) : 1;
+
+  const detected = Math.max(countBasedPages, maxPaginationPage);
+  return Math.min(detected, maxPagesCap);
+}
+
+function isCloudflareChallengeHtml(html: string): boolean {
+  return (
+    html.includes("Just a moment...") ||
+    html.includes("cf-browser-verification") ||
+    html.includes("Enable JavaScript and cookies to continue")
+  );
+}
+
 /**
  * Verilen browser instance'ı üzerinde tek bir sayfa (sekme) açarak
- * kullanıcının Letterboxd filmlerini ve profil detaylarını kazır.
- * Sekme iş bitiminde 'finally' bloğu ile derhal kapatılır.
+ * kullanıcının tüm Letterboxd filmlerini ve profil detaylarını kazır.
+ * 1. sayfada Cloudflare oturumu açıldıktan sonra 2..N sayfalar aynı oturum içinden
+ * paralel batch fetch ile çekilir; başarısız olan sayfa olursa otomatik page.goto fallback'i çalışır.
  */
 export async function scrapeUserProfileAndFilms(
   browser: any,
@@ -57,340 +260,188 @@ export async function scrapeUserProfileAndFilms(
     allUserMovies.push(item);
   };
 
+  const appendDomFilms = (films: ScrapedFilm[]) => {
+    films.forEach((f) => {
+      let filmTitle = f.name
+        .replace(/^(poster for|a poster for)\s+/i, "")
+        .replace(/\s+poster$/i, "")
+        .trim();
+
+      let filmYear: number | undefined = f.year;
+      const yearMatch = filmTitle.match(/\((\d{4})\)$/);
+      if (yearMatch) {
+        filmYear = filmYear || parseInt(yearMatch[1], 10);
+        filmTitle = filmTitle.replace(/\s*\(\d{4}\)$/, "").trim();
+      }
+      if (!filmYear && f.slug) {
+        const sm = f.slug.match(/-(\d{4})$/);
+        if (sm) {
+          filmYear = parseInt(sm[1], 10);
+        }
+      }
+
+      addItem({
+        guid: `letterboxd-${f.slug}`,
+        title: f.name,
+        filmTitle: filmTitle || f.slug,
+        filmYear,
+        slug: f.slug,
+        link: `https://letterboxd.com/film/${f.slug}/`,
+        posterUrl: f.poster || undefined,
+        memberRating: f.rating > 0 ? f.rating : undefined,
+        pubDate: new Date().toISOString(),
+      });
+    });
+  };
+
   if (typeof window !== "undefined") {
     return fetchUserFilms(cleanUsername, maxPagesCap);
   }
 
-  // Her kullanıcı için izole yeni bir sekme aç
+  // RSS verisini tarayıcı kazımasıyla paralel başlat (sıfır ek bekleme)
+  const rssPromise = fetchRssItems(cleanUsername).catch(() => [] as LetterboxdItem[]);
+
   const page = await browser.newPage();
 
   try {
-    await page.setViewport({ width: 1280, height: 800 });
+    await configureFastPage(page);
 
-    // Bot korumasını önlemek ve sekmelerin aynı anda Letterboxd'a çarpmasını engellemek için ufak başlangıç jitter'ı
-    const initialJitter = Math.floor(50 + Math.random() * 150);
-    await new Promise((resolve) => setTimeout(resolve, initialJitter));
+    const page1Url = `https://letterboxd.com/${cleanUsername}/films/`;
+    const response = await page.goto(page1Url, {
+      waitUntil: "domcontentloaded",
+      timeout: 15000,
+    });
 
-    let pagesToFetch = maxPagesCap;
+    const status = response ? response.status() : 200;
+    if (status === 404) {
+      throw new Error(`@${cleanUsername} profili bulunamadı (404).`);
+    }
 
-    for (let pageNum = 1; pageNum <= pagesToFetch; pageNum++) {
-      if (signal?.aborted) {
-        throw new Error("İstek iptal edildi (Aborted).");
+    await page.waitForSelector(".poster-list, ul.poster-list, li.griditem, body", { timeout: 5000 }).catch(() => {});
+
+    const html1 = await page.content();
+    checkProfileErrors(html1, cleanUsername);
+
+    profileDetails = parseProfileDetailsFromHtml(html1, cleanUsername);
+    let pagesToFetch = detectPagesToFetch(html1, cleanUsername, maxPagesCap);
+
+    let page1Items = parseFilmsFromHtml(html1);
+    if (page1Items.length === 0) {
+      const domFilms = await extractFilmsFromDom(page);
+      appendDomFilms(domFilms);
+    } else {
+      page1Items.forEach(addItem);
+    }
+
+    console.log(
+      `[@${cleanUsername}] Sayfa 1: ${allUserMovies.length} film okundu. Hedef toplam sayfa: ${pagesToFetch}`
+    );
+
+    const navigateAndParsePage = async (pageNum: number): Promise<{ itemsCount: number; html: string }> => {
+      const pageUrl = `https://letterboxd.com/${cleanUsername}/films/page/${pageNum}/`;
+      const res = await page.goto(pageUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: 15000,
+      });
+      if (res && res.status() === 404) {
+        return { itemsCount: 0, html: "" };
       }
+      await page.waitForSelector(".poster-list, ul.poster-list, li.griditem, body", { timeout: 5000 }).catch(() => {});
+      const html = await page.content();
+      let items = parseFilmsFromHtml(html);
+      if (items.length === 0) {
+        const domFilms = await extractFilmsFromDom(page);
+        appendDomFilms(domFilms);
+        return { itemsCount: domFilms.length, html };
+      }
+      items.forEach(addItem);
+      return { itemsCount: items.length, html };
+    };
 
-      const pageUrl =
-        pageNum === 1
-          ? `https://letterboxd.com/${cleanUsername}/films/`
-          : `https://letterboxd.com/${cleanUsername}/films/page/${pageNum}/`;
+    // Sayfa 2..N için aynı tarayıcı oturumu içinde paralel batch fetch
+    if (pagesToFetch > 1 && allUserMovies.length > 0) {
+      const BATCH_SIZE = 5;
+      let lastFetchedHtml = html1;
+      let reachedEnd = false;
 
-      try {
-        // 1. NAVİGASYON VE BEKLEME (domcontentloaded + 15s timeout)
-        const response = await page.goto(pageUrl, {
-          waitUntil: "domcontentloaded",
-          timeout: 15000,
-        });
-
-        const status = response ? response.status() : 200;
-        if (status === 404) {
-          throw new Error(`@${cleanUsername} profili bulunamadı (404).`);
+      for (let startPage = 2; startPage <= pagesToFetch && !reachedEnd; startPage += BATCH_SIZE) {
+        if (signal?.aborted) {
+          throw new Error("İstek iptal edildi (Aborted).");
         }
 
-        // DOM'daki film listesinin render olması için ufak bir bekleme:
-        await page.waitForSelector(".poster-list, ul.poster-list, body", { timeout: 5000 }).catch(() => {});
-
-        let html = await page.content();
-
-        // Profil gizlilik veya yokluk denetimi
-        if (
-          html.includes("This profile is private") ||
-          html.includes("This member’s profile is private") ||
-          html.includes("This member's profile is private") ||
-          html.includes("profile-message-private")
-        ) {
-          throw new Error(`@${cleanUsername} profili gizlidir.`);
+        const batchPages: number[] = [];
+        for (let p = startPage; p < startPage + BATCH_SIZE && p <= pagesToFetch; p++) {
+          batchPages.push(p);
         }
 
-        if (
-          html.includes("Page not found") &&
-          (html.includes("Sorry, we can’t find the page") || html.includes("Sorry, we can't find the page"))
-        ) {
-          throw new Error(`@${cleanUsername} profili bulunamadı.`);
-        }
-
-        if (pageNum === 1) {
-          profileDetails = parseProfileDetailsFromHtml(html, cleanUsername);
-          const parsedCount = parseTotalFilmsCount(html, cleanUsername);
-          if (parsedCount && parsedCount > 0) {
-            const calculatedPages = Math.ceil(parsedCount / 72);
-            pagesToFetch = Math.min(calculatedPages, maxPagesCap);
-            console.log(
-              `[@${cleanUsername}] Toplam ${parsedCount} film bulundu. Hedef sayfa sayısı: ${pagesToFetch}`
-            );
-          } else {
-            // Yedek: Sayfalama linklerinden son sayfayı al
-            const pageMatches = Array.from(html.matchAll(/\/films\/page\/(\d+)\//gi));
-            const pageNums = pageMatches.map((m: any) => parseInt(m[1], 10)).filter((n) => !isNaN(n));
-            if (pageNums.length > 0) {
-              const maxFoundPage = Math.max(...pageNums);
-              pagesToFetch = Math.min(maxFoundPage, maxPagesCap);
-              console.log(
-                `[@${cleanUsername}] Sayfalamadan toplam ${pagesToFetch} sayfa tespit edildi.`
+        const batchResults: Array<{ pageNum: number; status: number; html: string }> = await page
+          .evaluate(
+            async (user: string, pages: number[]) => {
+              return Promise.all(
+                pages.map(async (p) => {
+                  try {
+                    const r = await fetch(`/${user}/films/page/${p}/`, {
+                      credentials: "same-origin",
+                    });
+                    const text = await r.text();
+                    return { pageNum: p, status: r.status, html: text };
+                  } catch {
+                    return { pageNum: p, status: 0, html: "" };
+                  }
+                })
               );
+            },
+            cleanUsername,
+            batchPages
+          )
+          .catch(() => batchPages.map((p) => ({ pageNum: p, status: 0, html: "" })));
+
+        for (const br of batchResults) {
+          if (signal?.aborted) {
+            throw new Error("İstek iptal edildi (Aborted).");
+          }
+
+          if (br.status === 200 && br.html && !isCloudflareChallengeHtml(br.html)) {
+            const parsedItems = parseFilmsFromHtml(br.html);
+            if (parsedItems.length > 0) {
+              parsedItems.forEach(addItem);
+              lastFetchedHtml = br.html;
+              console.log(`[@${cleanUsername}] Sayfa ${br.pageNum}: ${parsedItems.length} film (hızlı fetch).`);
             } else {
-              pagesToFetch = 1;
+              // Beklenen sayfa boş geldiyse DOM/goto fallback ile doğrula
+              const fallback = await navigateAndParsePage(br.pageNum).catch(() => ({ itemsCount: 0, html: "" }));
+              console.log(`[@${cleanUsername}] Sayfa ${br.pageNum}: ${fallback.itemsCount} film (fallback).`);
+              if (fallback.itemsCount === 0) {
+                reachedEnd = true;
+                break;
+              }
+              lastFetchedHtml = fallback.html;
             }
-          }
-        }
-
-        // Letterboxd React LazyPoster IntersectionObserver tetiklemesi ve tüm afişlerin yüklenmesini bekleme
-        await page.evaluate(async () => {
-          const totalHeight = document.body.scrollHeight;
-          for (let y = 0; y < totalHeight; y += 500) {
-            window.scrollTo(0, y);
-            await new Promise((r) => setTimeout(r, 20));
-          }
-          window.scrollTo(0, totalHeight);
-
-          // LazyPoster görsellerinin DOM'a dolmasını bekle (en fazla 1.2 sn)
-          const start = Date.now();
-          while (Date.now() - start < 1200) {
-            const emptyImgs = Array.from(document.querySelectorAll("li.griditem img, .poster-list img")).filter(
-              (img: any) => !img.src || img.src.includes("empty-poster")
-            );
-            if (emptyImgs.length === 0) break;
-            await new Promise((r) => setTimeout(r, 40));
-          }
-        }).catch(() => {});
-
-        // 2. FİLM ÇEKME SEÇİCİLERİ: li.griditem, ul.poster-list > li, li.poster-container
-        const films: ScrapedFilm[] = await page.evaluate((defaultPoster: string) => {
-          let items = Array.from(document.querySelectorAll("li.griditem, ul.poster-list > li, li.poster-container"));
-          if (items.length === 0) {
-            items = Array.from(document.querySelectorAll("div.film-poster"));
-          }
-
-          return items
-            .map((el) => {
-              const reactComp = el.querySelector(".react-component") || el;
-              const posterDiv = el.classList.contains("film-poster")
-                ? el
-                : (el.querySelector(".film-poster") || reactComp);
-              const img = el.querySelector("img");
-
-              // 1. BENZERSİZ KİMLİK (PRIMARY KEY): canonical link / data-film-slug / data-item-slug
-              const slug =
-                el.querySelector("a")?.getAttribute("href")?.match(/\/film\/([^\/]+)\//)?.[1] ||
-                posterDiv.getAttribute("data-target-link")?.match(/\/film\/([^\/]+)\//)?.[1] ||
-                reactComp.getAttribute("data-item-slug") ||
-                reactComp.getAttribute("data-film-slug") ||
-                posterDiv.getAttribute("data-film-slug") ||
-                posterDiv.getAttribute("data-item-slug") ||
-                el.getAttribute("data-film-slug") ||
-                el.getAttribute("data-item-slug") ||
-                "";
-
-              const name =
-                reactComp.getAttribute("data-item-full-display-name") ||
-                reactComp.getAttribute("data-item-name") ||
-                img?.getAttribute("alt") ||
-                posterDiv.getAttribute("data-film-name") ||
-                posterDiv.getAttribute("data-item-name") ||
-                "";
-
-              // Yayın Yılı (Year): data-film-release-year veya başlık / slug içindeki yıl
-              const yearAttr =
-                reactComp.getAttribute("data-film-release-year") ||
-                reactComp.getAttribute("data-release-year") ||
-                reactComp.getAttribute("data-item-release-year") ||
-                posterDiv.getAttribute("data-film-release-year") ||
-                posterDiv.getAttribute("data-release-year") ||
-                el.getAttribute("data-film-release-year") ||
-                el.getAttribute("data-release-year") ||
-                el.getAttribute("data-year") ||
-                "";
-
-              let year: number | undefined = undefined;
-              if (/^\d{4}$/.test(yearAttr)) {
-                year = parseInt(yearAttr, 10);
-              } else {
-                const nameYearMatch = name.match(/\((\d{4})\)/);
-                if (nameYearMatch) {
-                  year = parseInt(nameYearMatch[1], 10);
-                } else {
-                  const slugYearMatch = slug.match(/-(\d{4})$/);
-                  if (slugYearMatch) {
-                    year = parseInt(slugYearMatch[1], 10);
-                  }
-                }
-              }
-
-              // 2. AFİŞİ DOĞRUDAN DOM'DAN AL (Öncelik: srcset -> data-src -> src):
-              const candidateSources = [
-                (img?.getAttribute("srcset") || img?.srcset)?.split(",")[0]?.trim().split(" ")[0]?.trim(),
-                img?.getAttribute("data-original"),
-                img?.getAttribute("data-src"),
-                img?.getAttribute("src"),
-              ];
-
-              let posterUrl: string | null = null;
-              for (const c of candidateSources) {
-                if (
-                  c &&
-                  !c.includes("empty-poster") &&
-                  !c.includes("spacer.gif") &&
-                  !c.includes("transparent.gif") &&
-                  !c.includes("/avatar/") &&
-                  !c.startsWith("data:image")
-                ) {
-                  posterUrl = c.trim();
-                  break;
-                }
-              }
-
-              if (posterUrl && posterUrl.startsWith("//")) {
-                posterUrl = "https:" + posterUrl;
-              }
-
-              // Letterboxd resized URL kalitesini 500x750'ye yükselt
-              if (posterUrl && posterUrl.includes("a.ltrbxd.com/resized/")) {
-                posterUrl = posterUrl.replace(/-\d+-\d+-\d+-\d+-crop\./, "-0-500-0-750-crop.");
-              }
-
-              // Letterboxd React LazyPoster Akıllı Çözümleyici (Fallback):
-              // Modern Letterboxd'de afişler lazy-loaded olup 'empty-poster' görünür.
-              if (!posterUrl && slug) {
-                const posteredAttr =
-                  reactComp.getAttribute("data-postered-identifier") ||
-                  reactComp.getAttribute("data-resolvable-poster-path") ||
-                  posterDiv.getAttribute("data-postered-identifier") ||
-                  posterDiv.getAttribute("data-resolvable-poster-path") ||
-                  "";
-                let filmId = "";
-                const uidMatch =
-                  posteredAttr.match(/"uid":\s*"film:(\d+)"/i) ||
-                  posteredAttr.match(/&quot;uid&quot;:&quot;film:(\d+)&quot;/i);
-                if (uidMatch) {
-                  filmId = uidMatch[1];
-                } else {
-                  const rawUid =
-                    reactComp.getAttribute("data-item-uid") ||
-                    el.querySelector(".poster-viewingdata")?.getAttribute("data-item-uid") ||
-                    posterDiv.getAttribute("data-item-uid") ||
-                    posterDiv.getAttribute("data-film-id") ||
-                    el.getAttribute("data-film-id") ||
-                    el.getAttribute("data-item-uid") ||
-                    "";
-                  filmId = rawUid.replace(/^film:/i, "").trim();
-                }
-
-                // cacheBustingKey kontrolü (?v=key)
-                let cacheKey = "";
-                const keyMatch =
-                  posteredAttr.match(/"cacheBustingKey":\s*"([^"]+)"/i) ||
-                  posteredAttr.match(/&quot;cacheBustingKey&quot;:&quot;([^&]+)&quot;/i);
-                if (keyMatch) {
-                  cacheKey = keyMatch[1];
-                }
-
-                if (filmId) {
-                  const pathParts = filmId.split("").join("/");
-                  posterUrl = `https://a.ltrbxd.com/resized/film-poster/${pathParts}/${filmId}-${slug}-0-500-0-750-crop.jpg${
-                    cacheKey ? `?v=${cacheKey}` : ""
-                  }`;
-                }
-              }
-
-              // 3. YEDEKLEME (FALLBACK): DOM'dan afiş linki gelmezse Letterboxd varsayılan afişi
-              const finalPoster = posterUrl || defaultPoster;
-
-              // Puan Ayıklama: Dış li içerisindeki .rating veya [class*="rated-"] veya poster-viewingdata
-              const ratingEl = el.querySelector('.rating, [class*="rated-"], .poster-viewingdata');
-              let rating = 0;
-              if (ratingEl) {
-                const match =
-                  ratingEl.className.match(/rated-(\d+)/) ||
-                  ratingEl.querySelector('[class*="rated-"]')?.className.match(/rated-(\d+)/);
-                if (match) {
-                  rating = parseInt(match[1], 10) / 2; // örn: rated-8 -> 4 yıldız
-                } else {
-                  const starText = ratingEl.textContent || "";
-                  const fullStars = (starText.match(/★/g) || []).length;
-                  const halfStar = /½/.test(starText) ? 0.5 : 0;
-                  if (fullStars > 0 || halfStar > 0) {
-                    rating = fullStars + halfStar;
-                  }
-                }
-              }
-
-              return { slug: slug.trim().toLowerCase(), name, poster: finalPoster, rating, year };
-            })
-            .filter((f) => Boolean(f.slug));
-        }, LETTERBOXD_DEFAULT_POSTER);
-
-        console.log(`[@${cleanUsername}] Sayfa ${pageNum}: ${films.length} film okundu.`);
-
-        // 3. EĞER SAYFADA FİLM YOKSA ÇIKIŞ YAP
-        if (films.length === 0) {
-          if (pageNum === 1 && (!profileDetails.displayName || profileDetails.displayName === cleanUsername)) {
-            console.log(`[@${cleanUsername}] İlk sayfada hiç film bulunamadı.`);
-          }
-          break;
-        }
-
-        films.forEach((f) => {
-          let filmTitle = f.name
-            .replace(/^(poster for|a poster for)\s+/i, "")
-            .replace(/\s+poster$/i, "")
-            .trim();
-
-          let filmYear: number | undefined = f.year;
-          const yearMatch = filmTitle.match(/\((\d{4})\)$/);
-          if (yearMatch) {
-            filmYear = filmYear || parseInt(yearMatch[1], 10);
-            filmTitle = filmTitle.replace(/\s*\(\d{4}\)$/, "").trim();
-          }
-          if (!filmYear && f.slug) {
-            const sm = f.slug.match(/-(\d{4})$/);
-            if (sm) {
-              filmYear = parseInt(sm[1], 10);
+          } else if (br.status === 404) {
+            reachedEnd = true;
+            break;
+          } else {
+            // 403/429 veya ağ hatasında doğrudan page.goto fallback
+            const fallback = await navigateAndParsePage(br.pageNum).catch(() => ({ itemsCount: 0, html: "" }));
+            console.log(`[@${cleanUsername}] Sayfa ${br.pageNum}: ${fallback.itemsCount} film (goto fallback).`);
+            if (fallback.itemsCount === 0 && br.pageNum > 1) {
+              reachedEnd = true;
+              break;
             }
+            if (fallback.html) lastFetchedHtml = fallback.html;
           }
-
-          addItem({
-            guid: `letterboxd-${f.slug}`,
-            title: f.name,
-            filmTitle: filmTitle || f.slug,
-            filmYear,
-            slug: f.slug,
-            link: `https://letterboxd.com/film/${f.slug}/`,
-            posterUrl: f.poster || undefined,
-            memberRating: f.rating > 0 ? f.rating : undefined,
-            pubDate: new Date().toISOString(),
-          });
-        });
-
-        // Son sayfaya ulaşıldıysa döngüyü sonlandır
-        const hasNextPage =
-          html.includes('class="next"') ||
-          html.includes('rel="next"') ||
-          html.includes(`/films/page/${pageNum + 1}/`);
-        if (!hasNextPage && pageNum > 1) {
-          break;
         }
 
-        // Sayfa geçişleri arasına 250-400ms rastgele jitter ekle
-        if (pageNum < pagesToFetch) {
-          const jitter = Math.floor(250 + Math.random() * 150); // 250-400ms
-          await new Promise((resolve) => setTimeout(resolve, jitter));
-        }
-      } catch (err: any) {
-        // Eğer profil bulunamadı ya da gizli hatası fırlatıldıysa döngüyü kırıp yukarı ilet
-        if (err.message && (err.message.includes("gizlidir") || err.message.includes("bulunamadı"))) {
-          throw err;
-        }
-        console.warn(`[@${cleanUsername}] Stealth browser sayfa ${pageNum} hatası:`, err);
-        if (pageNum === 1) {
-          throw new Error(`@${cleanUsername} filmleri yüklenirken bağlantı hatası oluştu: ${err.message || "Sayfa 1 yüklenemedi."}`);
+        // Eğer son hedef sayfaya gelindiyse ve hala next linki varsa devam sayfalarını yakala
+        if (!reachedEnd && startPage + BATCH_SIZE > pagesToFetch && pagesToFetch < maxPagesCap) {
+          const nextPageNum = pagesToFetch + 1;
+          if (
+            lastFetchedHtml.includes(`/films/page/${nextPageNum}/`) ||
+            lastFetchedHtml.includes('rel="next"')
+          ) {
+            const extraMax = detectPagesToFetch(lastFetchedHtml, cleanUsername, maxPagesCap);
+            pagesToFetch = Math.min(Math.max(pagesToFetch + 1, extraMax), maxPagesCap);
+          }
         }
       }
     }
@@ -401,7 +452,7 @@ export async function scrapeUserProfileAndFilms(
 
   // Merging RSS feed items for latest high fidelity ratings
   try {
-    const rssItems = await fetchRssItems(cleanUsername);
+    const rssItems = await rssPromise;
     rssItems.forEach((rssItem) => {
       const key = rssItem.slug ? rssItem.slug.toLowerCase().trim() : "";
       if (!key) return;
@@ -436,6 +487,22 @@ export async function scrapeUserProfileAndFilms(
   return { films: allUserMovies, profileDetails };
 }
 
+async function launchStealthBrowser() {
+  const puppeteerExtra = await getPuppeteerExtra();
+  const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH || undefined;
+  return puppeteerExtra.launch({
+    headless: true,
+    executablePath,
+    args: [
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-accelerated-2d-canvas",
+      "--disable-gpu",
+    ],
+  });
+}
+
 /**
  * TEK TARAYICI ÖRNEĞİ, ÇİFT SEKME (DUAL TABS / PROMISE.ALL)
  * Tek bir Chromium browser örneği başlatır ve iki kullanıcıyı eş zamanlı sekmelerde kazır.
@@ -454,23 +521,7 @@ export async function scrapeDualUsersWithBrowser(
         throw new Error("İstek iptal edildi (Aborted).");
       }
 
-      const puppeteerExtra = (await import("puppeteer-extra")).default;
-      const StealthPlugin = (await import("puppeteer-extra-plugin-stealth")).default;
-      puppeteerExtra.use(StealthPlugin());
-
-      const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH || undefined;
-
-      const browser = await puppeteerExtra.launch({
-        headless: true,
-        executablePath,
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-accelerated-2d-canvas",
-          "--disable-gpu",
-        ],
-      });
+      const browser = await launchStealthBrowser();
 
       try {
         // İki kullanıcıyı aynı browser altında ayrı sekmelerde paralel çalıştır ve hataları izole et
@@ -499,7 +550,7 @@ export async function scrapeDualUsersWithBrowser(
       } finally {
         // Tarayıcıyı mutlaka kapat
         if (browser) {
-          await browser.close().catch(() => { });
+          await browser.close().catch(() => {});
         }
       }
     },
@@ -522,30 +573,183 @@ export async function fetchUserFilmsWithBrowser(
         throw new Error("İstek iptal edildi (Aborted).");
       }
 
-      const puppeteerExtra = (await import("puppeteer-extra")).default;
-      const StealthPlugin = (await import("puppeteer-extra-plugin-stealth")).default;
-      puppeteerExtra.use(StealthPlugin());
-
-      const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH || undefined;
-
-      const browser = await puppeteerExtra.launch({
-        headless: true,
-        executablePath,
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-accelerated-2d-canvas",
-          "--disable-gpu",
-        ],
-      });
+      const browser = await launchStealthBrowser();
 
       try {
         return await scrapeUserProfileAndFilms(browser, username, maxPagesCap, signal);
       } finally {
         if (browser) {
-          await browser.close().catch(() => { });
+          await browser.close().catch(() => {});
         }
+      }
+    },
+    { signal, timeoutMs: 120000 }
+  );
+}
+
+/**
+ * [1. Jeneratör - Letterboxd İçi Yedek]
+ * Düz Node fetch 403/429 (Cloudflare) ile engellendiğinde, Stealth Chromium oturumu
+ * içinden her film için /film/<slug>/ (JSON-LD + kadro) ve /film/<slug>/poster/std/230/
+ * endpoint'lerini paralel batch halinde çözer.
+ */
+export async function resolveFilmsWithBrowser(
+  movies: Array<{ slug: string; filmYear?: number; filmTitle?: string }>,
+  signal?: AbortSignal
+): Promise<Map<string, LetterboxdFilmMetadata>> {
+  const resultMap = new Map<string, LetterboxdFilmMetadata>();
+  if (!movies || movies.length === 0) return resultMap;
+
+  return b1WithBrowserLock(
+    async () => {
+      if (signal?.aborted) {
+        throw new Error("İstek iptal edildi (Aborted).");
+      }
+
+      const browser = await launchStealthBrowser();
+      const page = await browser.newPage();
+
+      try {
+        await configureFastPage(page);
+        await page.goto("https://letterboxd.com/", {
+          waitUntil: "domcontentloaded",
+          timeout: 15000,
+        });
+
+        const BATCH_SIZE = 10;
+        for (let i = 0; i < movies.length; i += BATCH_SIZE) {
+          if (signal?.aborted) break;
+          const batch = movies.slice(i, i + BATCH_SIZE);
+
+          const batchResults: Array<{
+            slug: string;
+            filmYear?: number;
+            html: string;
+            posterEndpointUrl?: string;
+          }> = await page
+            .evaluate(
+              async (items: Array<{ slug: string; filmYear?: number }>) => {
+                return Promise.all(
+                  items.map(async (item) => {
+                    const cleanSlug = item.slug.trim().toLowerCase();
+                    let html = "";
+                    let posterEndpointUrl: string | undefined = undefined;
+
+                    try {
+                      const r = await fetch(`/film/${cleanSlug}/`, { credentials: "same-origin" });
+                      if (r.ok) {
+                        html = await r.text();
+                      }
+                    } catch {
+                      // ignore
+                    }
+
+                    // Eğer JSON-LD sayfasında görsel yoksa resmi Letterboxd LazyPoster endpoint'inden al
+                    if (!html || !html.includes("application/ld+json")) {
+                      try {
+                        const pr = await fetch(`/film/${cleanSlug}/poster/std/230/`, {
+                          credentials: "same-origin",
+                        });
+                        if (pr.ok) {
+                          const pj = await pr.json();
+                          posterEndpointUrl = pj?.url2x || pj?.url || undefined;
+                        }
+                      } catch {
+                        // ignore
+                      }
+                    }
+
+                    return { slug: cleanSlug, filmYear: item.filmYear, html, posterEndpointUrl };
+                  })
+                );
+              },
+              batch.map((b) => ({ slug: b.slug, filmYear: b.filmYear }))
+            )
+            .catch(() => []);
+
+          for (const br of batchResults) {
+            let details: LetterboxdFilmMetadata | null = null;
+            if (br.html && !isCloudflareChallengeHtml(br.html)) {
+              const parsed = parseFilmMetadataFromHtml(br.html, br.filmYear);
+              if (!parsed.rejectedByYear && parsed.details) {
+                details = parsed.details;
+              }
+            }
+
+            if (br.posterEndpointUrl && (!details || !details.posterUrl)) {
+              details = {
+                posterUrl: br.posterEndpointUrl,
+                director: details?.director,
+                cast: details?.cast || [],
+                filmYear: details?.filmYear || br.filmYear,
+                filmTitle: details?.filmTitle,
+              };
+            }
+
+            if (details) {
+              resultMap.set(br.slug, details);
+            }
+          }
+        }
+      } finally {
+        await page.close().catch(() => {});
+        await browser.close().catch(() => {});
+      }
+
+      return resultMap;
+    },
+    { signal, timeoutMs: 120000 }
+  );
+}
+
+/**
+ * Watchlist düz fetch'te Cloudflare 403/429 yerse Stealth tarayıcı oturumu üzerinden çeker.
+ */
+export async function fetchWatchlistWithBrowser(
+  username: string,
+  signal?: AbortSignal
+): Promise<WatchlistItem[]> {
+  const cleanUsername = await resolveUsernameAsync(username);
+  return b1WithBrowserLock(
+    async () => {
+      if (signal?.aborted) return [];
+      const browser = await launchStealthBrowser();
+      const page = await browser.newPage();
+
+      try {
+        await configureFastPage(page);
+        await page.goto(`https://letterboxd.com/${cleanUsername}/watchlist/`, {
+          waitUntil: "domcontentloaded",
+          timeout: 15000,
+        });
+        const html1 = await page.content();
+        const seenSlugs = new Set<string>();
+        const items = parseWatchlistHtml(html1, cleanUsername, seenSlugs);
+
+        for (let p = 2; p <= 3; p++) {
+          if (html1.includes(`/watchlist/page/${p}/`) || (p === 2 && html1.includes("paginate-next"))) {
+            const pageHtml: string = await page
+              .evaluate(async (user: string, pageNum: number) => {
+                const r = await fetch(`/${user}/watchlist/page/${pageNum}/`, { credentials: "same-origin" });
+                return r.ok ? await r.text() : "";
+              }, cleanUsername, p)
+              .catch(() => "");
+            if (pageHtml && !isCloudflareChallengeHtml(pageHtml)) {
+              items.push(...parseWatchlistHtml(pageHtml, cleanUsername, seenSlugs));
+            } else {
+              break;
+            }
+          } else {
+            break;
+          }
+        }
+
+        return items;
+      } catch {
+        return [];
+      } finally {
+        await page.close().catch(() => {});
+        await browser.close().catch(() => {});
       }
     },
     { signal, timeoutMs: 120000 }

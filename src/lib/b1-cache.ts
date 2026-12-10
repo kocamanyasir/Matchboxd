@@ -124,17 +124,12 @@ export function b1GetComparisonCache(user1: string, user2: string): ComparisonRe
     return null;
   }
 
-  // Eğer önbellekteki sonucun cinemaSynergy verisi eksikse veya ortak filmlerin ekip/yönetmen bilgisi boşsa
+  // Eğer önbellekteki sonucun cinemaSynergy verisi eksikse veya afiş bozuksa
   // eski/eksik önbelleği temizle ve taze analiz yapılmasını sağla
   if (
     !entry.result.cinemaSynergy ||
     entry.result.sharedMovies.some(
-      (m) =>
-        !m.cast ||
-        m.cast.length === 0 ||
-        !m.director ||
-        !m.posterUrl ||
-        m.posterUrl.includes("empty-poster")
+      (m) => !m.posterUrl || m.posterUrl.includes("empty-poster")
     )
   ) {
     comparisonCache.delete(key);

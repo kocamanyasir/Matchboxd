@@ -23,15 +23,17 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { LetterboxdStars } from "./LetterboxdStars";
 import { normalizeTitle, getLetterboxdUrl, getPersonLetterboxdUrl } from "@/lib/letterboxd";
-import { ShareMatchModal } from "./ShareMatchModal";
 
 interface ComparisonDashboardProps {
   result: ComparisonResult;
   onReset: () => void;
+  prefetchedWatchlist?: WatchlistItem[] | null;
+  isWatchlistPrefetching?: boolean;
 }
 
 type SortOption =
   | "combined"
+  | "combined_low"
   | "year_desc"
   | "year_asc"
   | "title_asc"
@@ -115,6 +117,12 @@ function getSortGroups(user1Name: string, user2Name: string): SortGroupConfig[] 
           displayTitle: "Highest Rated Together",
           category: "Average Rating",
         },
+        {
+          id: "combined_low",
+          label: "Lowest Rated Together",
+          displayTitle: "Lowest Rated Together",
+          category: "Average Rating",
+        },
       ],
     },
     {
@@ -195,8 +203,24 @@ const DEFAULT_AVATAR = "/empty-avatar.webp";
 const UnifyingPersonCard: React.FC<{
   person: PersonSynergy;
   role: "director" | "actor";
-}> = ({ person, role }) => {
+  sharedMovies: MatchedMovie[];
+}> = ({ person, role, sharedMovies }) => {
   const [isOpen, setIsOpen] = useState(false);
+
+  const sortedFilms = useMemo(() => {
+    const movieByTitle = new Map<string, MatchedMovie>();
+    for (const m of sharedMovies) {
+      if (m.filmTitle && !movieByTitle.has(m.filmTitle)) {
+        movieByTitle.set(m.filmTitle, m);
+      }
+    }
+    return [...person.filmTitles]
+      .sort((a, b) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" }))
+      .map((title) => ({
+        title,
+        movie: movieByTitle.get(title),
+      }));
+  }, [person.filmTitles, sharedMovies]);
 
   const handleMouseEnter = () => {
     setIsOpen(true);
@@ -218,7 +242,7 @@ const UnifyingPersonCard: React.FC<{
       onMouseLeave={handleMouseLeave}
     >
       <a
-        href={getPersonLetterboxdUrl(person.name, role)}
+        href={person.letterboxdUrl || getPersonLetterboxdUrl(person.name, role)}
         target="_blank"
         rel="noopener noreferrer"
         className={`relative bg-[#14181C]/90 border rounded-xl py-2 px-3 sm:py-2.5 sm:px-3.5 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md group/card cursor-pointer block ${
@@ -288,16 +312,17 @@ const UnifyingPersonCard: React.FC<{
                 </span>
               </div>
 
-              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
-                {person.filmTitles.map((title, idx) => (
+              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1 py-0.5">
+                {sortedFilms.map((item, idx) => (
                   <a
-                    key={idx}
-                    href={getLetterboxdUrl(title)}
+                    key={item.movie?.slug || `${item.title}-${idx}`}
+                    href={getLetterboxdUrl(item.movie || { filmTitle: item.title })}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[10.5px] font-semibold text-white/90 bg-[#14181C] border border-[#2C3440] hover:border-[#40BCF4] hover:text-[#40BCF4] px-2 py-0.5 rounded-md leading-normal transition-colors"
+                    title={`${item.title} on Letterboxd`}
+                    className="inline-flex items-center text-[10.5px] font-semibold text-white/90 bg-[#14181C] border border-[#3B4656] hover:border-[#40BCF4] hover:text-[#40BCF4] px-2 py-0.5 rounded-md leading-normal transition-colors"
                   >
-                    {title}
+                    {item.title}
                   </a>
                 ))}
               </div>
@@ -315,9 +340,9 @@ const UnifyingPersonCard: React.FC<{
 export const ComparisonDashboard = ({
   result,
   onReset,
+  prefetchedWatchlist = null,
+  isWatchlistPrefetching = false,
 }: ComparisonDashboardProps) => {
-  const [copied, setCopied] = useState(false);
-  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"all" | "favorites" | "hottakes">("all");
   const [sortBy, setSortBy] = useState<SortOption>("combined");
   const [isSortOpen, setIsSortOpen] = useState(false);
@@ -355,21 +380,6 @@ export const ComparisonDashboard = ({
       top: 0,
       behavior: "smooth",
     });
-  };
-
-  const handleShare = () => {
-    if (navigator.clipboard) {
-      try {
-        const url = new URL(window.location.origin);
-        url.searchParams.set("u1", result.user1.username);
-        url.searchParams.set("u2", result.user2.username);
-        navigator.clipboard.writeText(url.toString());
-      } catch {
-        navigator.clipboard.writeText(window.location.href);
-      }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    }
   };
 
   // Hot takes: minimum MIN_HOT_TAKE_DIFF star difference and both users rated
@@ -430,26 +440,41 @@ export const ComparisonDashboard = ({
     setCylinderAngle(0);
     setSpentBullets(0);
     setIsFiring(false);
+  }, [result]);
 
+  useEffect(() => {
     if (result.watchlistRecommendations && result.watchlistRecommendations.length > 0) {
       setWatchlistMovies(result.watchlistRecommendations);
-    } else {
-      setIsLoadingWatchlist(true);
-      fetch(
-        `/api/watchlist?user1=${encodeURIComponent(result.user1.username)}&user2=${encodeURIComponent(
-          result.user2.username
-        )}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.recommendations && data.recommendations.length > 0) {
-            setWatchlistMovies(data.recommendations);
-          }
-        })
-        .catch((err) => console.warn("Watchlist fetch error:", err))
-        .finally(() => setIsLoadingWatchlist(false));
+      setIsLoadingWatchlist(false);
+      return;
     }
-  }, [result]);
+
+    if (prefetchedWatchlist !== null) {
+      setWatchlistMovies(prefetchedWatchlist);
+      setIsLoadingWatchlist(false);
+      return;
+    }
+
+    if (isWatchlistPrefetching) {
+      setIsLoadingWatchlist(true);
+      return;
+    }
+
+    setIsLoadingWatchlist(true);
+    fetch(
+      `/api/watchlist?user1=${encodeURIComponent(result.user1.username)}&user2=${encodeURIComponent(
+        result.user2.username
+      )}`
+    )
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.recommendations && data.recommendations.length > 0) {
+          setWatchlistMovies(data.recommendations);
+        }
+      })
+      .catch((err) => console.warn("Watchlist fetch error:", err))
+      .finally(() => setIsLoadingWatchlist(false));
+  }, [result, prefetchedWatchlist, isWatchlistPrefetching]);
 
   const handleSpotlightTouchStart = (e: React.TouchEvent) => {
     setSpotlightTouchEndX(null);
@@ -785,10 +810,10 @@ export const ComparisonDashboard = ({
       }
 
       if (sortBy === "title_asc") {
-        return a.filmTitle.localeCompare(b.filmTitle, "en");
+        return a.filmTitle.localeCompare(b.filmTitle, "en", { numeric: true, sensitivity: "base" });
       }
       if (sortBy === "title_desc") {
-        return b.filmTitle.localeCompare(a.filmTitle, "en");
+        return b.filmTitle.localeCompare(a.filmTitle, "en", { numeric: true, sensitivity: "base" });
       }
 
       if (sortBy === "user1_high") {
@@ -827,8 +852,34 @@ export const ComparisonDashboard = ({
         return rA - rB;
       }
 
-      // Default ("combined"): Highest combined average rating
-      return b.averageRating - a.averageRating;
+      const hasR1A = a.user1Rating !== null && !isNaN(Number(a.user1Rating)) && Number(a.user1Rating) > 0;
+      const hasR2A = a.user2Rating !== null && !isNaN(Number(a.user2Rating)) && Number(a.user2Rating) > 0;
+      const hasR1B = b.user1Rating !== null && !isNaN(Number(b.user1Rating)) && Number(b.user1Rating) > 0;
+      const hasR2B = b.user2Rating !== null && !isNaN(Number(b.user2Rating)) && Number(b.user2Rating) > 0;
+
+      const bothA = hasR1A && hasR2A;
+      const bothB = hasR1B && hasR2B;
+      const anyA = hasR1A || hasR2A;
+      const anyB = hasR1B || hasR2B;
+
+      if (sortBy === "combined_low") {
+        if (bothA !== bothB) return bothA ? -1 : 1;
+        if (anyA !== anyB) return anyA ? -1 : 1;
+        if (a.averageRating !== b.averageRating) return a.averageRating - b.averageRating;
+        if (a.ratingDiff !== b.ratingDiff) return a.ratingDiff - b.ratingDiff;
+        const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
+        if (yearDiff !== 0) return yearDiff;
+        return a.filmTitle.localeCompare(b.filmTitle, "en", { numeric: true, sensitivity: "base" });
+      }
+
+      // Default ("combined"): Highest combined average rating with mutual-rated priority & tie-breakers
+      if (bothA !== bothB) return bothA ? -1 : 1;
+      if (anyA !== anyB) return anyA ? -1 : 1;
+      if (b.averageRating !== a.averageRating) return b.averageRating - a.averageRating;
+      if (a.ratingDiff !== b.ratingDiff) return a.ratingDiff - b.ratingDiff;
+      const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
+      if (yearDiff !== 0) return yearDiff;
+      return a.filmTitle.localeCompare(b.filmTitle, "en", { numeric: true, sensitivity: "base" });
     });
 
     return sorted;
@@ -863,21 +914,28 @@ export const ComparisonDashboard = ({
           </div>
 
           <div className="flex items-center space-x-3">
-            <button
-              onClick={() => setIsShareModalOpen(true)}
-              className="flex items-center space-x-2 bg-[#1B2228] hover:bg-[#242C34] text-[#9AB0C6] hover:text-white px-4 py-2 rounded-lg border border-[#2C3440] text-sm transition-all cursor-pointer"
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03, y: -1 }}
+              whileTap={{ scale: 0.94, y: 1 }}
+              transition={{ type: "spring", stiffness: 500, damping: 25 }}
+              className="flex items-center space-x-2 bg-[#FF8000] hover:bg-[#e67300] text-black font-semibold px-4 py-2 rounded-lg text-sm shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none"
             >
-              <Share2 className="w-4 h-4 text-[#00E054]" />
+              <Share2 className="w-4 h-4 text-black transition-transform duration-200 group-hover:scale-110" />
               <span>Share Match</span>
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
+              type="button"
               onClick={onReset}
-              className="flex items-center space-x-2 bg-[#00E054] hover:bg-[#00c549] text-black font-semibold px-4 py-2 rounded-lg text-sm transition-all cursor-pointer"
+              whileHover={{ scale: 1.03, y: -1 }}
+              whileTap={{ scale: 0.94, y: 1 }}
+              transition={{ type: "spring", stiffness: 500, damping: 25 }}
+              className="flex items-center space-x-2 bg-[#00E054] hover:bg-[#00c549] text-black font-semibold px-4 py-2 rounded-lg text-sm shadow-[0_0_16px_rgba(0,224,84,0.28)] hover:shadow-[0_0_24px_rgba(0,224,84,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className="w-4 h-4 transition-transform duration-300 group-hover:rotate-90" />
               <span>New Match</span>
-            </button>
+            </motion.button>
           </div>
         </div>
 
@@ -1188,6 +1246,7 @@ export const ComparisonDashboard = ({
                       <UnifyingPersonCard
                         person={cinemaSynergy.unifyingDirector}
                         role="director"
+                        sharedMovies={result.sharedMovies}
                       />
                     ) : (
                       <div className="bg-[#14181C]/90 border border-[#2C3440] rounded-xl py-1.5 px-3 sm:py-2 sm:px-3.5 flex flex-col justify-center space-y-0.5 sm:space-y-1 text-center sm:text-left transition-all shadow-md">
@@ -1214,6 +1273,7 @@ export const ComparisonDashboard = ({
                       <UnifyingPersonCard
                         person={cinemaSynergy.unifyingActor}
                         role="actor"
+                        sharedMovies={result.sharedMovies}
                       />
                     ) : (
                       <div className="bg-[#14181C]/90 border border-[#2C3440] rounded-xl py-1.5 px-3 sm:py-2 sm:px-3.5 flex flex-col justify-center space-y-0.5 sm:space-y-1 text-center sm:text-left transition-all shadow-md">
@@ -1346,24 +1406,26 @@ export const ComparisonDashboard = ({
                     transition={{ duration: 0.28, ease: "easeInOut" }}
                     className="w-full flex flex-col sm:flex-row items-center space-y-4 sm:space-y-0 sm:space-x-8"
                   >
-                    {/* Posters: Stacked Deck with Carousel when tied, or Single Poster */}
+                    {/* Posters: Fixed arrow-spacer + deck slot so text column X never shifts */}
                     {isTied ? (
                       <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
-                        {/* Left Arrow (Visible only if totalTied > 3) */}
-                        {totalTied > 3 && (
+                        {/* Left Arrow Slot (Always reserved width) */}
+                        {totalTied > 3 ? (
                           <button
                             type="button"
                             onClick={() => setDeckPageIndex((prev) => Math.max(0, prev - 1))}
                             disabled={safePageIndex === 0}
                             title="Previous films"
-                            className="p-1.5 rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
+                            className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
+                        ) : (
+                          <div className="w-7 h-7 shrink-0" aria-hidden="true" />
                         )}
 
-                        {/* Stacked Cards Deck */}
-                        <div className="relative flex items-center -space-x-16 sm:-space-x-14 shrink-0 group/deck py-3 pr-6 pl-2">
+                        {/* Stacked Cards Deck (Fixed width box so paging never shifts arrows or text) */}
+                        <div className="relative flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0 group/deck">
                           <AnimatePresence mode="wait">
                             <motion.div
                               key={safePageIndex}
@@ -1371,11 +1433,11 @@ export const ComparisonDashboard = ({
                               animate={{ opacity: 1, x: 0 }}
                               exit={{ opacity: 0, x: -12 }}
                               transition={{ duration: 0.25 }}
-                              className="flex items-center -space-x-16 sm:-space-x-14"
+                              className={`flex items-center ${currentDeck.length > 1 ? "-space-x-16 sm:-space-x-14 pr-4" : ""}`}
                             >
                               {currentDeck.map((movie, idx) => {
-                                let baseStyle = "-rotate-6 -translate-y-1 z-10";
-                                let hoverStyle = "group-hover/deck:-translate-x-3 group-hover/deck:-rotate-12";
+                                let baseStyle = currentDeck.length === 1 ? "rotate-0 z-10" : "-rotate-6 -translate-y-1 z-10";
+                                let hoverStyle = currentDeck.length === 1 ? "" : "group-hover/deck:-translate-x-3 group-hover/deck:-rotate-12";
                                 if (idx === 1) {
                                   baseStyle = "rotate-6 translate-x-3 z-20";
                                   hoverStyle = "group-hover/deck:translate-x-5 group-hover/deck:rotate-6";
@@ -1405,38 +1467,46 @@ export const ComparisonDashboard = ({
                           </AnimatePresence>
                         </div>
 
-                        {/* Right Arrow (Visible only if totalTied > 3) */}
-                        {totalTied > 3 && (
+                        {/* Right Arrow Slot (Always reserved width) */}
+                        {totalTied > 3 ? (
                           <button
                             type="button"
                             onClick={() => setDeckPageIndex((prev) => Math.min(maxDeckPage, prev + 1))}
                             disabled={safePageIndex >= maxDeckPage}
                             title="Next films"
-                            className="p-1.5 rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
+                            className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
+                        ) : (
+                          <div className="w-7 h-7 shrink-0" aria-hidden="true" />
                         )}
                       </div>
                     ) : (
-                      <a
-                        href={getLetterboxdUrl(result.topMatch)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#00E054]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
-                      >
-                        <PosterImage
-                          src={result.topMatch.posterUrl}
-                          alt={result.topMatch.filmTitle}
-                          className="w-full h-full object-cover"
-                        />
-                      </a>
+                      <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
+                        <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                        <div className="flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0">
+                          <a
+                            href={getLetterboxdUrl(result.topMatch)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#00E054]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
+                          >
+                            <PosterImage
+                              src={result.topMatch.posterUrl}
+                              alt={result.topMatch.filmTitle}
+                              className="w-full h-full object-cover"
+                            />
+                          </a>
+                        </div>
+                        <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                      </div>
                     )}
 
-                    {/* Hero Movie Details - Spread Widely Across the Card */}
-                    <div className="flex-1 text-center sm:text-left space-y-3 min-w-0">
+                    {/* Hero Movie Details - Fixed vertical & horizontal structure across deck pages */}
+                    <div className="flex-1 text-center sm:text-left min-w-0">
                       {isTied ? (
-                        <>
+                        <div className="min-h-[168px] flex flex-col justify-between py-1 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                             <span className="bg-[#00E054] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                               <Award className="w-3.5 h-3.5 fill-black" />
@@ -1449,13 +1519,13 @@ export const ComparisonDashboard = ({
                             </span>
                           </div>
 
-                          <div className="flex flex-col items-center sm:items-start space-y-1.5 py-0.5">
+                          <div className="flex-1 flex flex-col items-center sm:items-start justify-start space-y-1.5 py-0.5">
                             {currentDeck.map((movie, idx) => (
                               <div
                                 key={movie.slug || movie.filmTitle + idx}
-                                className="flex items-start space-x-2 text-base sm:text-lg md:text-xl font-bold text-white leading-tight"
+                                className="flex items-start space-x-2.5 text-base sm:text-lg md:text-xl font-bold text-white leading-snug"
                               >
-                                <span className="text-[#00E054] text-base sm:text-lg leading-none select-none mt-1 shrink-0">•</span>
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#00E054] select-none mt-[0.52em] shrink-0" />
                                 <a
                                   href={getLetterboxdUrl(movie)}
                                   target="_blank"
@@ -1472,9 +1542,9 @@ export const ComparisonDashboard = ({
                           <p className="text-xs text-[#9AB0C6]/80 italic">
                             Hover over the deck to reveal individual posters.
                           </p>
-                        </>
+                        </div>
                       ) : (
-                        <>
+                        <div className="space-y-3">
                           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                             <span className="bg-[#00E054] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                               <Award className="w-3.5 h-3.5 fill-black" />
@@ -1485,8 +1555,8 @@ export const ComparisonDashboard = ({
                             </span>
                           </div>
 
-                          <div className="flex items-start justify-center sm:justify-start space-x-2 text-xl sm:text-2xl font-bold text-white leading-tight">
-                            <span className="text-[#00E054] text-lg leading-none select-none mt-1 shrink-0">•</span>
+                          <div className="flex items-start justify-center sm:justify-start space-x-2.5 text-xl sm:text-2xl font-bold text-white leading-snug">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#00E054] select-none mt-[0.5em] shrink-0" />
                             <a
                               href={getLetterboxdUrl(result.topMatch)}
                               target="_blank"
@@ -1501,7 +1571,7 @@ export const ComparisonDashboard = ({
                           <p className="text-xs text-[#9AB0C6]/80 italic">
                             Hover over the deck to reveal individual posters.
                           </p>
-                        </>
+                        </div>
                       )}
                     </div>
                   </motion.div>
@@ -1517,24 +1587,26 @@ export const ComparisonDashboard = ({
                   >
                     {hotTakesTiedCandidates.length > 0 ? (
                       <>
-                        {/* Posters: Stacked Deck when tied, or Single Poster */}
+                        {/* Posters: Fixed arrow-spacer + deck slot so text column X never shifts */}
                         {isHotTakesTied ? (
                           <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
-                            {/* Left Arrow (Visible only if totalHotTakesTied > 3) */}
-                            {totalHotTakesTied > 3 && (
+                            {/* Left Arrow Slot (Always reserved width) */}
+                            {totalHotTakesTied > 3 ? (
                               <button
                                 type="button"
                                 onClick={() => setHotTakesDeckPageIndex((prev) => Math.max(0, prev - 1))}
                                 disabled={safeHotTakesPageIndex === 0}
                                 title="Previous films"
-                                className="p-1.5 rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
+                                className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                               >
                                 <ChevronLeft className="w-4 h-4" />
                               </button>
+                            ) : (
+                              <div className="w-7 h-7 shrink-0" aria-hidden="true" />
                             )}
 
-                            {/* Stacked Cards Deck */}
-                            <div className="relative flex items-center -space-x-16 sm:-space-x-14 shrink-0 group/deck py-3 pr-6 pl-2">
+                            {/* Stacked Cards Deck (Fixed width box so paging never shifts arrows or text) */}
+                            <div className="relative flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0 group/deck">
                               <AnimatePresence mode="wait">
                                 <motion.div
                                   key={safeHotTakesPageIndex}
@@ -1542,11 +1614,11 @@ export const ComparisonDashboard = ({
                                   animate={{ opacity: 1, x: 0 }}
                                   exit={{ opacity: 0, x: -12 }}
                                   transition={{ duration: 0.25 }}
-                                  className="flex items-center -space-x-16 sm:-space-x-14"
+                                  className={`flex items-center ${currentHotTakesDeck.length > 1 ? "-space-x-16 sm:-space-x-14 pr-4" : ""}`}
                                 >
                                   {currentHotTakesDeck.map((movie, idx) => {
-                                    let baseStyle = "-rotate-6 -translate-y-1 z-10";
-                                    let hoverStyle = "group-hover/deck:-translate-x-3 group-hover/deck:-rotate-12";
+                                    let baseStyle = currentHotTakesDeck.length === 1 ? "rotate-0 z-10" : "-rotate-6 -translate-y-1 z-10";
+                                    let hoverStyle = currentHotTakesDeck.length === 1 ? "" : "group-hover/deck:-translate-x-3 group-hover/deck:-rotate-12";
                                     if (idx === 1) {
                                       baseStyle = "rotate-6 translate-x-3 z-20";
                                       hoverStyle = "group-hover/deck:translate-x-5 group-hover/deck:rotate-6";
@@ -1576,38 +1648,46 @@ export const ComparisonDashboard = ({
                               </AnimatePresence>
                             </div>
 
-                            {/* Right Arrow (Visible only if totalHotTakesTied > 3) */}
-                            {totalHotTakesTied > 3 && (
+                            {/* Right Arrow Slot (Always reserved width) */}
+                            {totalHotTakesTied > 3 ? (
                               <button
                                 type="button"
                                 onClick={() => setHotTakesDeckPageIndex((prev) => Math.min(maxHotTakesDeckPage, prev + 1))}
                                 disabled={safeHotTakesPageIndex >= maxHotTakesDeckPage}
                                 title="Next films"
-                                className="p-1.5 rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
+                                className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                               >
                                 <ChevronRight className="w-4 h-4" />
                               </button>
+                            ) : (
+                              <div className="w-7 h-7 shrink-0" aria-hidden="true" />
                             )}
                           </div>
                         ) : (
-                          <a
-                            href={getLetterboxdUrl(currentHotTakesDeck[0])}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#FF8000]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
-                          >
-                            <PosterImage
-                              src={currentHotTakesDeck[0]?.posterUrl}
-                              alt={currentHotTakesDeck[0]?.filmTitle}
-                              className="w-full h-full object-cover"
-                            />
-                          </a>
+                          <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
+                            <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                            <div className="flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0">
+                              <a
+                                href={getLetterboxdUrl(currentHotTakesDeck[0])}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#FF8000]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
+                              >
+                                <PosterImage
+                                  src={currentHotTakesDeck[0]?.posterUrl}
+                                  alt={currentHotTakesDeck[0]?.filmTitle}
+                                  className="w-full h-full object-cover"
+                                />
+                              </a>
+                            </div>
+                            <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                          </div>
                         )}
 
                         {/* Hot Takes Movie Details */}
-                        <div className="flex-1 text-center sm:text-left space-y-3 min-w-0">
+                        <div className="flex-1 text-center sm:text-left min-w-0">
                           {isHotTakesTied ? (
-                            <>
+                            <div className="min-h-[168px] flex flex-col justify-between py-1 space-y-2.5">
                               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                                 <span className="bg-[#FF8000] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                                   <Flame className="w-3.5 h-3.5 fill-black" />
@@ -1620,13 +1700,13 @@ export const ComparisonDashboard = ({
                                 </span>
                               </div>
 
-                              <div className="flex flex-col items-center sm:items-start space-y-1.5 py-0.5">
+                              <div className="flex-1 flex flex-col items-center sm:items-start justify-start space-y-1.5 py-0.5">
                                 {currentHotTakesDeck.map((movie, idx) => (
                                   <div
                                     key={movie.slug || movie.filmTitle + idx}
-                                    className="flex items-start space-x-2 text-base sm:text-lg md:text-xl font-bold text-white leading-tight"
+                                    className="flex items-start space-x-2.5 text-base sm:text-lg md:text-xl font-bold text-white leading-snug"
                                   >
-                                    <span className="text-[#FF8000] text-base sm:text-lg leading-none select-none mt-1 shrink-0">•</span>
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#FF8000] select-none mt-[0.52em] shrink-0" />
                                     <a
                                       href={getLetterboxdUrl(movie)}
                                       target="_blank"
@@ -1643,9 +1723,9 @@ export const ComparisonDashboard = ({
                               <p className="text-xs text-[#9AB0C6]/80 italic">
                                 Hover over the deck to reveal individual posters.
                               </p>
-                            </>
+                            </div>
                           ) : (
-                            <>
+                            <div className="space-y-3">
                               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                                 <span className="bg-[#FF8000] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                                   <Flame className="w-3.5 h-3.5 fill-black" />
@@ -1656,8 +1736,8 @@ export const ComparisonDashboard = ({
                                 </span>
                               </div>
 
-                              <div className="flex items-start justify-center sm:justify-start space-x-2 text-xl sm:text-2xl font-bold text-white leading-tight">
-                                <span className="text-[#FF8000] text-lg leading-none select-none mt-1 shrink-0">•</span>
+                              <div className="flex items-start justify-center sm:justify-start space-x-2.5 text-xl sm:text-2xl font-bold text-white leading-snug">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#FF8000] select-none mt-[0.5em] shrink-0" />
                                 <a
                                   href={getLetterboxdUrl(currentHotTakesDeck[0])}
                                   target="_blank"
@@ -1672,7 +1752,7 @@ export const ComparisonDashboard = ({
                               <p className="text-xs text-[#9AB0C6]/80 italic">
                                 Hover over the deck to reveal individual posters.
                               </p>
-                            </>
+                            </div>
                           )}
                         </div>
                       </>
@@ -2356,15 +2436,6 @@ export const ComparisonDashboard = ({
           </motion.button>
         )}
       </AnimatePresence>
-
-      {/* p1: Share Match Plaintext Viral Card Modal */}
-      <ShareMatchModal
-        isOpen={isShareModalOpen}
-        onClose={() => setIsShareModalOpen(false)}
-        result={result}
-        favoritesList={favoritesFiltered}
-        hotTakesList={hotTakesFiltered}
-      />
     </div>
   );
 };

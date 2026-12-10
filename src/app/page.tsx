@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { MatchboxdHero } from "@/components/MatchboxdHero";
 import { ShowreelMatch } from "@/components/ShowreelMatch";
 import { ComparisonDashboard } from "@/components/ComparisonDashboard";
-import { ComparisonResult } from "@/lib/types";
+import { ComparisonResult, WatchlistItem } from "@/lib/types";
 
 function MatchboxdApp() {
   const searchParams = useSearchParams();
@@ -14,6 +14,8 @@ function MatchboxdApp() {
   const [error, setError] = useState<string | null>(null);
 
   const [matchData, setMatchData] = useState<ComparisonResult | null>(null);
+  const [prefetchedWatchlist, setPrefetchedWatchlist] = useState<WatchlistItem[] | null>(null);
+  const [isWatchlistPrefetching, setIsWatchlistPrefetching] = useState(false);
   const [user1, setUser1] = useState("");
   const [user2, setUser2] = useState("");
   const hasAutoStartedRef = useRef(false);
@@ -21,6 +23,8 @@ function MatchboxdApp() {
   const handleStartMatch = async (u1: string, u2: string) => {
     setIsLoading(true);
     setError(null);
+    setPrefetchedWatchlist(null);
+    setIsWatchlistPrefetching(false);
     setUser1(u1);
     setUser2(u2);
 
@@ -37,7 +41,7 @@ function MatchboxdApp() {
         body: JSON.stringify({ username1: u1, username2: u2 }),
       });
 
-      const data = await res.json();
+      const data: ComparisonResult & { error?: string } = await res.json();
 
       if (!res.ok) {
         throw new Error(data.error || "Failed to compare profiles.");
@@ -45,6 +49,26 @@ function MatchboxdApp() {
 
       setMatchData(data);
       setViewState("showreel");
+
+      // Prefetch watchlist recommendations in the background while Showreel plays
+      if (!data.watchlistRecommendations || data.watchlistRecommendations.length === 0) {
+        setIsWatchlistPrefetching(true);
+        fetch(
+          `/api/watchlist?user1=${encodeURIComponent(data.user1.username)}&user2=${encodeURIComponent(
+            data.user2.username
+          )}`
+        )
+          .then((wRes) => (wRes.ok ? wRes.json() : null))
+          .then((wData) => {
+            setPrefetchedWatchlist(Array.isArray(wData?.recommendations) ? wData.recommendations : []);
+          })
+          .catch(() => {
+            setPrefetchedWatchlist([]);
+          })
+          .finally(() => {
+            setIsWatchlistPrefetching(false);
+          });
+      }
     } catch (err: any) {
       setError(err.message || "Something went wrong. Please check the usernames and try again.");
     } finally {
@@ -113,6 +137,8 @@ function MatchboxdApp() {
         <ComparisonDashboard
           result={matchData}
           onReset={handleReset}
+          prefetchedWatchlist={prefetchedWatchlist}
+          isWatchlistPrefetching={isWatchlistPrefetching}
         />
       )}
     </main>

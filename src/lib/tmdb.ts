@@ -254,5 +254,107 @@ export async function fetchTmdbPoster(
   return generateFallbackPosterDataUri(title, year);
 }
 
+export interface TmdbFallbackDetails {
+  posterUrl?: string;
+  director?: string;
+  cast: string[];
+}
+
+/**
+ * [2. Jeneratör - Son Çare Sigortası]
+ * Yalnızca Letterboxd ana hat + Puppeteer yedeği başarısız olduğunda ve
+ * ortam değişkeninde TMDB_API_KEY tanımlıysa devreye girer.
+ * Yıl doğrulamasını sıkı tutarak yanlış remake eşleşmelerini engeller.
+ */
+export async function fetchTmdbFallbackDetails(
+  title: string,
+  year?: number
+): Promise<TmdbFallbackDetails | null> {
+  if (!TMDB_API_KEY || !title) return null;
+
+  const cleanTitle = title
+    .replace(/^(poster for|a poster for)\s+/i, "")
+    .replace(/\s*\(\d{4}\)\s*/g, "")
+    .replace(/['’]/g, "")
+    .replace(/[:&]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleanTitle) return null;
+
+  try {
+    const yearParam = year ? `&year=${year}` : "";
+    const primaryUrl = `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(
+      cleanTitle
+    )}${yearParam}&language=en-US`;
+
+    const dataPrimary = await fetchTmdbJson(primaryUrl, 1);
+    const candidates: any[] = Array.isArray(dataPrimary?.results) ? [...dataPrimary.results] : [];
+
+    if (candidates.length === 0 && year) {
+      const fallbackUrl = `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(
+        cleanTitle
+      )}&language=en-US`;
+      const dataFallback = await fetchTmdbJson(fallbackUrl, 1);
+      if (Array.isArray(dataFallback?.results)) {
+        candidates.push(...dataFallback.results);
+      }
+    }
+
+    let bestResult: any = null;
+    let bestScore = -Infinity;
+
+    for (const item of candidates) {
+      if (!item?.poster_path) continue;
+      // Sıkı yıl doğrulaması: Eğer yıl biliniyorsa ±1 yıldan uzak adayları ele
+      if (year && item.release_date) {
+        const releaseYear = parseInt(String(item.release_date).slice(0, 4), 10);
+        if (!isNaN(releaseYear) && Math.abs(releaseYear - year) > 1) {
+          continue;
+        }
+      }
+      const score = scoreTmdbMovie(item, cleanTitle, year);
+      if (score > bestScore) {
+        bestScore = score;
+        bestResult = item;
+      }
+    }
+
+    if (!bestResult || !bestResult.poster_path || bestScore < 45) {
+      return null;
+    }
+
+    const posterUrl = `https://image.tmdb.org/t/p/w500${bestResult.poster_path}`;
+    let director: string | undefined = undefined;
+    let cast: string[] = [];
+
+    if (bestResult.id) {
+      const creditsUrl = `https://api.themoviedb.org/3/movie/${bestResult.id}/credits?api_key=${TMDB_API_KEY}&language=en-US`;
+      const creditsData = await fetchTmdbJson(creditsUrl, 1);
+      if (creditsData) {
+        if (Array.isArray(creditsData.crew)) {
+          const directors = creditsData.crew
+            .filter((c: any) => c?.job === "Director" && c?.name)
+            .map((c: any) => c.name);
+          if (directors.length > 0) {
+            director = Array.from(new Set(directors)).join(" & ");
+          }
+        }
+        if (Array.isArray(creditsData.cast)) {
+          cast = creditsData.cast
+            .slice(0, 8)
+            .map((c: any) => c?.name)
+            .filter(Boolean);
+        }
+      }
+    }
+
+    return { posterUrl, director, cast };
+  } catch (err) {
+    console.warn("[tmdb-fallback] Fetch error:", err);
+    return null;
+  }
+}
+
 
 

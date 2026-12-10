@@ -29,14 +29,24 @@ const PosterImage: React.FC<{
   src: string;
   alt: string;
   className?: string;
-}> = ({ src, alt, className = "" }) => {
-  const [useProxy, setUseProxy] = useState(false);
+  preferProxy?: boolean;
+}> = ({ src, alt, className = "", preferProxy = false }) => {
+  const [useProxy, setUseProxy] = useState(preferProxy);
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
-    setUseProxy(false);
+    setUseProxy(preferProxy);
     setFailed(false);
-  }, [src]);
+    setLoaded(false);
+  }, [src, preferProxy]);
+
+  useEffect(() => {
+    if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      setLoaded(true);
+    }
+  }, [src, useProxy]);
 
   const isPlaceholder = !src || src.includes("empty-poster") || src.includes("spacer.gif");
 
@@ -59,20 +69,28 @@ const PosterImage: React.FC<{
     : src;
 
   return (
-    <img
-      src={currentSrc}
-      alt={alt}
-      loading="eager"
-      referrerPolicy="no-referrer"
-      onError={() => {
-        if (!useProxy && src.startsWith("http")) {
-          setUseProxy(true);
-        } else {
-          setFailed(true);
-        }
-      }}
-      className={className}
-    />
+    <div className="relative w-full h-full bg-[#1B2228]">
+      {!loaded && (
+        <div className="absolute inset-0 bg-gradient-to-br from-[#1E262F] via-[#242C34] to-[#14181C] animate-pulse" />
+      )}
+      <img
+        ref={imgRef}
+        src={currentSrc}
+        alt={alt}
+        loading="eager"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
+        onError={() => {
+          if (!useProxy && src.startsWith("http")) {
+            setUseProxy(true);
+          } else {
+            setFailed(true);
+          }
+        }}
+        className={`${className} transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+      />
+    </div>
   );
 };
 
@@ -219,13 +237,51 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
     };
   }, []);
 
-  // Sequential 8-film batch stream: swaps whole 8-film groups (1st 8, 2nd 8, 3rd 8...) every 1.0s
+  // Eagerly preload orbit & spotlight posters as soon as ShowreelMatch mounts
+  const [proxyFallbackUrls, setProxyFallbackUrls] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    const urlsToPreload: string[] = [];
+    const seen = new Set<string>();
+    const enqueue = (url?: string) => {
+      if (!url || seen.has(url) || url.includes("empty-poster") || url.includes("spacer.gif")) return;
+      seen.add(url);
+      urlsToPreload.push(url);
+    };
+
+    // Prioritize first 48 orbit posters + spotlight cards
+    basePool.slice(0, 48).forEach((m) => enqueue(m.posterUrl));
+    enqueue(topMatch?.posterUrl);
+    enqueue(hotTakeFilm?.posterUrl);
+
+    urlsToPreload.forEach((url) => {
+      const img = new Image();
+      img.referrerPolicy = "no-referrer";
+      img.decoding = "async";
+      img.onerror = () => {
+        if (url.startsWith("http")) {
+          setProxyFallbackUrls((prev) => {
+            if (prev.has(url)) return prev;
+            const next = new Set(prev);
+            next.add(url);
+            return next;
+          });
+          const proxyImg = new Image();
+          proxyImg.referrerPolicy = "no-referrer";
+          proxyImg.src = `https://wsrv.nl/?url=${encodeURIComponent(url)}&output=webp`;
+        }
+      };
+      img.src = url;
+    });
+  }, [basePool, topMatch?.posterUrl, hotTakeFilm?.posterUrl]);
+
+  // Sequential 8-film batch stream: swaps whole 8-film groups smoothly once preloaded
   useEffect(() => {
     if (phase === "spotlight" || basePool.length <= SLOT_COUNT) return;
 
     const interval = setInterval(() => {
       setBatchIndex((prev) => prev + 1);
-    }, 1000);
+    }, 1350);
 
     return () => clearInterval(interval);
   }, [phase, basePool.length]);
@@ -325,14 +381,15 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                     >
                       <motion.div
                         key={slotKey}
-                        initial={{ opacity: 0.2, scale: 0.92 }}
+                        initial={{ opacity: 0.45, scale: 0.96 }}
                         animate={{ opacity: 1, scale: 1 }}
-                        transition={{ duration: 0.35, ease: "easeOut" }}
+                        transition={{ duration: 0.22, ease: "easeOut" }}
                         className="w-full h-full"
                       >
                         <PosterImage
                           src={posterUrl}
                           alt={filmTitle}
+                          preferProxy={proxyFallbackUrls.has(posterUrl)}
                           className="w-full h-full object-cover"
                         />
                       </motion.div>
