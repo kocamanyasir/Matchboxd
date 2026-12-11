@@ -17,6 +17,7 @@
  */
 
 import { ComparisonResult, UserProfile, LetterboxdItem } from "./types";
+import { upgradeLetterboxdAvatarUrl } from "./username-utils";
 
 // [b1] Global açma/kapama anahtarı
 export const ENABLE_B1_CACHE = true;
@@ -81,6 +82,10 @@ export function b1GetUserCache(username: string): B1CachedUserData | null {
     return null;
   }
 
+  if (entry.profileDetails?.avatarUrl) {
+    entry.profileDetails.avatarUrl = upgradeLetterboxdAvatarUrl(entry.profileDetails.avatarUrl);
+  }
+
   console.log(`[b1-cache] CACHE HIT (Profil): @${key} bellekten yüklendi. (${entry.films.length} film)`);
   return entry;
 }
@@ -135,6 +140,13 @@ export function b1GetComparisonCache(user1: string, user2: string): ComparisonRe
     comparisonCache.delete(key);
     console.log(`[b1-cache] EKSİK/BOZUK VERİ: ${key} karşılaştırma önbelleği temizlendi, yeniden taranacak.`);
     return null;
+  }
+
+  if (entry.result.user1?.avatarUrl) {
+    entry.result.user1.avatarUrl = upgradeLetterboxdAvatarUrl(entry.result.user1.avatarUrl);
+  }
+  if (entry.result.user2?.avatarUrl) {
+    entry.result.user2.avatarUrl = upgradeLetterboxdAvatarUrl(entry.result.user2.avatarUrl);
   }
 
   console.log(`[b1-cache] CACHE HIT (Karşılaştırma): ${key} bellekten 0ms ile dönderildi!`);

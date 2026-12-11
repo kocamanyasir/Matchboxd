@@ -14,6 +14,7 @@ import {
   extractCleanUsername,
   slugifyLetterboxdTitle,
   normalizeTitle,
+  upgradeLetterboxdAvatarUrl,
 } from "./username-utils";
 import {
   resolveBoxdItUrl,
@@ -510,9 +511,15 @@ export function parseProfileDetailsFromHtml(
 
   if (!avatarUrl) {
     avatarUrl = LETTERBOXD_DEFAULT_AVATAR;
+  } else {
+    avatarUrl = formatLetterboxdAvatarUrl(avatarUrl);
   }
 
   return { displayName, avatarUrl };
+}
+
+export function formatLetterboxdAvatarUrl(rawUrl: string): string {
+  return upgradeLetterboxdAvatarUrl(rawUrl) || rawUrl;
 }
 
 export const DEFAULT_AVATAR = "/empty-avatar.webp";
@@ -534,7 +541,7 @@ export async function fetchLetterboxdAvatar(cleanUsername: string): Promise<stri
       if (match && match[1]) {
         const found = decodeHtmlEntities(match[1]);
         if (!found.includes("avatar-0-80") && !found.includes("default")) {
-          return found;
+          return formatLetterboxdAvatarUrl(found);
         }
       }
       const ogImgMatch =
@@ -549,7 +556,7 @@ export async function fetchLetterboxdAvatar(cleanUsername: string): Promise<stri
           !imgUrl.includes("avatar220") &&
           !imgUrl.includes("avatar80")
         ) {
-          return imgUrl;
+          return formatLetterboxdAvatarUrl(imgUrl);
         }
       }
     }

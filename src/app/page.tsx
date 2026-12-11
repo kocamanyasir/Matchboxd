@@ -105,7 +105,7 @@ function MatchboxdApp() {
   const paramUser2 = searchParams.get("user2") || searchParams.get("u2") || undefined;
 
   return (
-    <main className="min-h-screen bg-[#14181C]">
+    <main className="min-h-[100dvh] bg-[#14181C]">
       {viewState === "hero" && (
         <MatchboxdHero
           onStartMatch={handleStartMatch}
@@ -149,7 +149,7 @@ export default function Home() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#14181C] flex items-center justify-center">
+        <main className="min-h-[100dvh] bg-[#14181C] flex items-center justify-center">
           <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
         </main>
       }

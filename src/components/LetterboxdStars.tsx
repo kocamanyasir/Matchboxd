@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import { useLanguage } from "./LanguageProvider";
+import { DASHBOARD_TRANSLATIONS } from "@/lib/i18n";
 
 interface LetterboxdStarsProps {
   rating?: number | null; // Rating out of 5 (e.g. 4.5, 3.0, 5.0) or null/undefined if unrated
@@ -16,11 +18,13 @@ export const LetterboxdStars: React.FC<LetterboxdStarsProps> = ({
   showScoreText = false,
 }) => {
   const componentId = React.useId();
+  const { language } = useLanguage();
+  const unratedText = DASHBOARD_TRANSLATIONS[language].unrated;
 
   if (rating === null || rating === undefined || rating <= 0) {
     return (
       <span className="text-xs text-[#9AB0C6] font-medium select-none italic opacity-80">
-        Unrated
+        {unratedText}
       </span>
     );
   }
@@ -29,7 +33,7 @@ export const LetterboxdStars: React.FC<LetterboxdStarsProps> = ({
   const stars = [1, 2, 3, 4, 5];
 
   return (
-    <div className="flex items-center space-x-1">
+    <div className="flex items-center space-x-0.5 sm:space-x-1">
       {stars.map((starIndex) => {
         const diff = clampedRating - (starIndex - 1);
         let starType: "full" | "half" | "empty" = "empty";
@@ -75,7 +79,7 @@ export const LetterboxdStars: React.FC<LetterboxdStarsProps> = ({
       })}
 
       {showScoreText && (
-        <span className="ml-1.5 text-xs font-bold text-white">
+        <span className="ml-1 sm:ml-1.5 text-[11px] sm:text-xs font-bold text-white">
           {clampedRating.toFixed(1)}
         </span>
       )}

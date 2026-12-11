@@ -5,6 +5,9 @@ import { motion } from "framer-motion";
 import { MatchedMovie, MIN_HOT_TAKE_DIFF } from "@/lib/types";
 import { Trophy, ArrowRight, Sparkles, Film, Sparkle } from "lucide-react";
 import { LetterboxdStars } from "./LetterboxdStars";
+import { AvatarImage } from "./AvatarImage";
+import { useLanguage } from "./LanguageProvider";
+import { SHOWREEL_TRANSLATIONS } from "@/lib/i18n";
 import { getLetterboxdUrl, LETTERBOXD_DEFAULT_POSTER } from "@/lib/letterboxd";
 import confetti from "canvas-confetti";
 
@@ -22,8 +25,6 @@ interface ShowreelMatchProps {
   onComplete: () => void;
   isGenreMatchFallback?: boolean;
 }
-
-const DEFAULT_AVATAR = "/empty-avatar.webp";
 
 const PosterImage: React.FC<{
   src: string;
@@ -111,6 +112,8 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
   // Animation Phases: 'entrance' | 'orbiting' | 'slowing' | 'spotlight'
   const [phase, setPhase] = useState<"entrance" | "orbiting" | "slowing" | "spotlight">("entrance");
   const [batchIndex, setBatchIndex] = useState(0);
+  const { language } = useLanguage();
+  const t = SHOWREEL_TRANSLATIONS[language];
 
   // 1. HOT TAKE VERİ TESPİTİ:
   // İki kullanıcının da puan verdiği filmler arasından puan farkı en yüksek olanı (Math.abs(rating1 - rating2)) bul
@@ -180,6 +183,10 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
   // Center badge ref and dynamic width measurement for adaptive orbit radius
   const badgeRef = useRef<HTMLDivElement>(null);
   const [badgeWidth, setBadgeWidth] = useState<number>(0);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 1024,
+    height: 768,
+  });
 
   // Initial estimate so cards have proper spacing on the very first frame
   const estimatedBadgeWidth = Math.max(300, (name1.length + name2.length) * 11 + 90);
@@ -187,6 +194,15 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
 
   const useIsomorphicLayoutEffect =
     typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  useIsomorphicLayoutEffect(() => {
+    const updateViewport = () => {
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    };
+    updateViewport();
+    window.addEventListener("resize", updateViewport);
+    return () => window.removeEventListener("resize", updateViewport);
+  }, []);
 
   useIsomorphicLayoutEffect(() => {
     if (!badgeRef.current) return;
@@ -201,10 +217,15 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
     return () => observer.disconnect();
   }, [name1, name2]);
 
-  // Orbit radius dynamically calculated based on center badge width:
-  // (effectiveBadgeWidth / 2) + cardHalfWidth (~60px) + desiredGap (~36px) = +96px
-  // Ensures posters never touch or scrape the center badge at any rotation angle
-  const radius = Math.max(240, Math.round(effectiveBadgeWidth / 2 + 96));
+  // Orbit radius dynamically calculated based on center badge & viewport size:
+  // Ensures posters stay fully inside screen on 360px+ Android/iPhone and never touch badge on desktop
+  const isMobileViewport = viewportSize.width < 640;
+  const desktopRadius = Math.max(240, Math.round(effectiveBadgeWidth / 2 + 96));
+  const mobileMaxRadiusX = Math.floor((viewportSize.width - 84) / 2);
+  const mobileMaxRadiusY = Math.floor((viewportSize.height - 140) / 2);
+  const radius = isMobileViewport
+    ? Math.max(118, Math.min(185, mobileMaxRadiusX, mobileMaxRadiusY))
+    : desktopRadius;
   const SLOT_COUNT = 8;
 
   // Phase transition timeline
@@ -286,8 +307,52 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
     return () => clearInterval(interval);
   }, [phase, basePool.length]);
 
+  const renderSpotlightRatingsBox = (movie: MatchedMovie) => (
+    <div className="grid grid-cols-[1fr_auto_1fr] items-center bg-[#1B2228] border border-[#2C3440] px-2 sm:px-2.5 py-2.5 rounded-xl shadow-xl w-full gap-1">
+      {/* User 1: Kendi sol alanına tam ortalı */}
+      <div className="flex items-center justify-center space-x-1.5 sm:space-x-2.5 w-full min-w-0">
+        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#14181C] border-2 border-[#00E054] overflow-hidden flex items-center justify-center font-bold text-xs text-[#00E054] shrink-0 shadow-md">
+          <AvatarImage
+            src={user1AvatarUrl}
+            alt={name1}
+            className="w-full h-full object-cover"
+          />
+        </div>
+        <div className="space-y-0.5 text-left min-w-0">
+          <span className="block text-[11px] text-white font-bold truncate max-w-[82px] sm:max-w-[95px]" title={name1}>
+            {name1}
+          </span>
+          <LetterboxdStars rating={movie.user1Rating} color="#00E054" size="w-2.5 h-2.5 sm:w-3 sm:h-3" showScoreText />
+        </div>
+      </div>
+
+      <div className="h-7 w-px bg-[#2C3440]" />
+
+      {/* User 2: Kendi sağ alanına tam ortalı */}
+      <div className="flex items-center justify-center space-x-1.5 sm:space-x-2.5 w-full min-w-0">
+        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#14181C] border-2 border-[#40BCF4] overflow-hidden flex items-center justify-center font-bold text-xs text-[#40BCF4] shrink-0 shadow-md">
+          <AvatarImage
+            src={user2AvatarUrl}
+            alt={name2}
+            className="w-full h-full object-cover"
+          />
+        </div>
+        <div className="space-y-0.5 text-left min-w-0">
+          <span className="block text-[11px] text-white font-bold truncate max-w-[82px] sm:max-w-[95px]" title={name2}>
+            {name2}
+          </span>
+          <LetterboxdStars rating={movie.user2Rating} color="#FF8000" size="w-2.5 h-2.5 sm:w-3 sm:h-3" showScoreText />
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="relative h-screen w-full bg-[#14181C] flex flex-col items-center justify-between p-4 md:p-6 overflow-hidden select-none">
+    <div
+      className={`relative w-full bg-[#14181C] flex flex-col items-center justify-between px-3 py-4 sm:p-4 md:p-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] select-none ${
+        phase === "spotlight" ? "min-h-[100dvh] overflow-y-auto" : "h-[100dvh] overflow-hidden"
+      }`}
+    >
       {/* Background Ambient Glow */}
       <div className="absolute inset-0 bg-radial from-[#1B2228]/80 to-[#14181C] pointer-events-none" />
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[750px] h-[750px] bg-gradient-to-tr from-[#00E054]/15 via-[#FF8000]/15 to-[#40BCF4]/15 rounded-full blur-[180px] pointer-events-none" />
@@ -303,26 +368,26 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.4 }}
-              className="absolute z-30 flex flex-col items-center justify-center bg-[#1B2228]/95 border border-[#2C3440] px-6 py-4 rounded-2xl shadow-2xl backdrop-blur-md text-center w-auto max-w-[92vw]"
+              className="absolute z-30 flex flex-col items-center justify-center bg-[#1B2228]/95 border border-[#2C3440] px-3.5 py-2.5 sm:px-6 sm:py-4 rounded-2xl shadow-2xl backdrop-blur-md text-center w-auto max-w-[205px] sm:max-w-[92vw]"
             >
-              <div className="flex items-center justify-center text-[11px] font-bold text-[#00E054] tracking-wider uppercase mb-1">
-                <span>MATCHBOXD COMPARISON</span>
+              <div className="flex items-center justify-center text-[9.5px] sm:text-[11px] font-bold text-[#00E054] tracking-wider uppercase mb-0.5 sm:mb-1">
+                <span>{t.comparisonHeader}</span>
               </div>
-              <div className="flex items-center space-x-2 text-base md:text-lg font-extrabold text-white whitespace-nowrap">
-                <span className="text-[#00E054]" title={name1}>{name1}</span>
-                <span className="text-[#FF8000] text-xs font-black shrink-0">✕</span>
-                <span className="text-[#40BCF4]" title={name2}>{name2}</span>
+              <div className="flex items-center justify-center space-x-1.5 sm:space-x-2 text-xs sm:text-base md:text-lg font-extrabold text-white max-w-full">
+                <span className="text-[#00E054] truncate max-w-[78px] sm:max-w-none" title={name1}>{name1}</span>
+                <span className="text-[#FF8000] text-[10px] sm:text-xs font-black shrink-0">✕</span>
+                <span className="text-[#40BCF4] truncate max-w-[78px] sm:max-w-none" title={name2}>{name2}</span>
               </div>
               
               {/* Dynamic Status Text */}
-              <div className="flex items-center justify-center space-x-1.5 text-[11px] text-[#9AB0C6] mt-1.5 font-medium whitespace-nowrap">
-                <Film className="w-3 h-3 text-[#FF8000] animate-spin" />
-                <span>
+              <div className="flex items-center justify-center space-x-1.5 text-[10px] sm:text-[11px] text-[#9AB0C6] mt-1 sm:mt-1.5 font-medium whitespace-nowrap">
+                <Film className="w-3 h-3 text-[#FF8000] animate-spin shrink-0" />
+                <span className="truncate max-w-[165px] sm:max-w-none">
                   {phase === "slowing"
-                    ? "Selecting highest rated shared film..."
+                    ? t.slowingStatus
                     : isGenreMatchFallback
-                    ? `${sharedMovies.length} Shared Activities Streaming...`
-                    : `${sharedMovies.length} Shared Films Streaming...`}
+                    ? t.streamingActivities(sharedMovies.length)
+                    : t.streamingFilms(sharedMovies.length)}
                 </span>
               </div>
             </motion.div>
@@ -352,7 +417,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                 const movieIndex = (batchIndex * SLOT_COUNT + index) % (basePool.length || 1);
                 const movie = basePool[movieIndex];
                 const posterUrl = movie?.posterUrl || LETTERBOXD_DEFAULT_POSTER;
-                const filmTitle = movie?.filmTitle || "Movie Poster";
+                const filmTitle = movie?.filmTitle || t.posterFallbackAlt;
                 // Slot-based unique key per batch to trigger smooth batch entrance
                 const slotKey = movie?.slug
                   ? `${movie.slug}-b${batchIndex}-s${index}`
@@ -377,7 +442,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                           ? { duration: 2.0, ease: "easeOut" }
                           : { repeat: Infinity, duration: 10, ease: "linear" }
                       }
-                      className="w-24 h-36 md:w-[118px] md:h-44 rounded-xl overflow-hidden border-2 border-[#2C3440] shadow-2xl bg-[#1B2228] pointer-events-auto"
+                      className="w-16 h-24 sm:w-24 sm:h-36 md:w-[118px] md:h-44 rounded-lg sm:rounded-xl overflow-hidden border-2 border-[#2C3440] shadow-2xl bg-[#1B2228] pointer-events-auto"
                     >
                       <motion.div
                         key={slotKey}
@@ -439,7 +504,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                     href={getLetterboxdUrl(topMatch)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    title={`Open ${topMatch.filmTitle} on Letterboxd`}
+                    title={t.openOnLetterboxd(topMatch.filmTitle)}
                     initial={{ scale: 0.7, opacity: 0, y: 20 }}
                     animate={{ scale: 1, opacity: 1, y: 0 }}
                     transition={{ type: "spring", stiffness: 90, damping: 15 }}
@@ -464,12 +529,12 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                       {isGenreMatchFallback || topMatch.isRecommendation ? (
                         <>
                           <Sparkle className="w-3.5 h-3.5 text-[#00E054]" />
-                          <span>FEATURED PROFILE ACTIVITY</span>
+                          <span>{t.featuredActivityBadge}</span>
                         </>
                       ) : (
                         <>
                           <Trophy className="w-3.5 h-3.5 text-[#00E054]" />
-                          <span>MUTUAL FAVORITES</span>
+                          <span>{t.mutualFavoritesBadge}</span>
                         </>
                       )}
                     </div>
@@ -479,52 +544,8 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                       {topMatch.filmTitle}
                     </h2>
 
-                    {/* User Ratings Box: Her iki kullanıcı da | ayıracının kendi tarafına ortalanır */}
-                    <div className="grid grid-cols-[1fr_auto_1fr] items-center bg-[#1B2228] border border-[#2C3440] px-2.5 py-2.5 rounded-xl shadow-xl w-full">
-                      {/* User 1: Kendi sol alanına tam ortalı */}
-                      <div className="flex items-center justify-center space-x-2.5 w-full">
-                        <div className="w-8 h-8 rounded-full bg-[#14181C] border-2 border-[#00E054] overflow-hidden flex items-center justify-center font-bold text-xs text-[#00E054] shrink-0 shadow-md">
-                          <img
-                            src={user1AvatarUrl || DEFAULT_AVATAR}
-                            alt={name1}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              e.currentTarget.src = DEFAULT_AVATAR;
-                            }}
-                          />
-                        </div>
-                        <div className="space-y-0.5 text-left min-w-0">
-                          <span className="block text-[11px] text-white font-bold truncate max-w-[95px]" title={name1}>
-                            {name1}
-                          </span>
-                          <LetterboxdStars rating={topMatch.user1Rating} color="#00E054" size="w-3 h-3" showScoreText />
-                        </div>
-                      </div>
-
-                      <div className="h-7 w-px bg-[#2C3440]" />
-
-                      {/* User 2: Kendi sağ alanına tam ortalı */}
-                      <div className="flex items-center justify-center space-x-2.5 w-full">
-                        <div className="w-8 h-8 rounded-full bg-[#14181C] border-2 border-[#40BCF4] overflow-hidden flex items-center justify-center font-bold text-xs text-[#40BCF4] shrink-0 shadow-md">
-                          <img
-                            src={user2AvatarUrl || DEFAULT_AVATAR}
-                            alt={name2}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              e.currentTarget.src = DEFAULT_AVATAR;
-                            }}
-                          />
-                        </div>
-                        <div className="space-y-0.5 text-left min-w-0">
-                          <span className="block text-[11px] text-white font-bold truncate max-w-[95px]" title={name2}>
-                            {name2}
-                          </span>
-                          <LetterboxdStars rating={topMatch.user2Rating} color="#FF8000" size="w-3 h-3" showScoreText />
-                        </div>
-                      </div>
-                    </div>
+                    {/* User Ratings Box */}
+                    {renderSpotlightRatingsBox(topMatch)}
                   </motion.div>
                 </div>
 
@@ -536,7 +557,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                       href={getLetterboxdUrl(hotTakeFilm)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={`Open ${hotTakeFilm.filmTitle} on Letterboxd`}
+                      title={t.openOnLetterboxd(hotTakeFilm.filmTitle)}
                       initial={{ scale: 0.7, opacity: 0, y: 20 }}
                       animate={{ scale: 1, opacity: 1, y: 0 }}
                       transition={{ type: "spring", stiffness: 90, damping: 15, delay: 0.1 }}
@@ -558,7 +579,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                     >
                       {/* Badge: 🔥 HOT TAKES */}
                       <div className="flex items-center space-x-1.5 bg-orange-500/20 text-orange-400 border border-orange-500/40 px-3.5 py-1 rounded-full text-[11px] font-bold tracking-wider shadow-md">
-                        <span>🔥 HOT TAKES</span>
+                        <span>{t.hotTakesBadge}</span>
                       </div>
 
                       {/* Movie Title */}
@@ -566,52 +587,8 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                         {hotTakeFilm.filmTitle}
                       </h2>
 
-                      {/* User Ratings Box with Polar Disagreement: Her iki kullanıcı da | ayıracının kendi tarafına ortalanır */}
-                      <div className="grid grid-cols-[1fr_auto_1fr] items-center bg-[#1B2228] border border-[#2C3440] px-2.5 py-2.5 rounded-xl shadow-xl w-full">
-                        {/* User 1: Kendi sol alanına tam ortalı */}
-                        <div className="flex items-center justify-center space-x-2.5 w-full">
-                          <div className="w-8 h-8 rounded-full bg-[#14181C] border-2 border-[#00E054] overflow-hidden flex items-center justify-center font-bold text-xs text-[#00E054] shrink-0 shadow-md">
-                            <img
-                              src={user1AvatarUrl || DEFAULT_AVATAR}
-                              alt={name1}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                e.currentTarget.src = DEFAULT_AVATAR;
-                              }}
-                            />
-                          </div>
-                          <div className="space-y-0.5 text-left min-w-0">
-                            <span className="block text-[11px] text-white font-bold truncate max-w-[95px]" title={name1}>
-                              {name1}
-                            </span>
-                            <LetterboxdStars rating={hotTakeFilm.user1Rating} color="#00E054" size="w-3 h-3" showScoreText />
-                          </div>
-                        </div>
-
-                        <div className="h-7 w-px bg-[#2C3440]" />
-
-                        {/* User 2: Kendi sağ alanına tam ortalı */}
-                        <div className="flex items-center justify-center space-x-2.5 w-full">
-                          <div className="w-8 h-8 rounded-full bg-[#14181C] border-2 border-[#40BCF4] overflow-hidden flex items-center justify-center font-bold text-xs text-[#40BCF4] shrink-0 shadow-md">
-                            <img
-                              src={user2AvatarUrl || DEFAULT_AVATAR}
-                              alt={name2}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                e.currentTarget.src = DEFAULT_AVATAR;
-                              }}
-                            />
-                          </div>
-                          <div className="space-y-0.5 text-left min-w-0">
-                            <span className="block text-[11px] text-white font-bold truncate max-w-[95px]" title={name2}>
-                              {name2}
-                            </span>
-                            <LetterboxdStars rating={hotTakeFilm.user2Rating} color="#FF8000" size="w-3 h-3" showScoreText />
-                          </div>
-                        </div>
-                      </div>
+                      {/* User Ratings Box with Polar Disagreement */}
+                      {renderSpotlightRatingsBox(hotTakeFilm)}
                     </motion.div>
                   </div>
                 )}
@@ -628,7 +605,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                   onClick={onComplete}
                   className="bg-[#00E054] hover:bg-[#00c549] text-black font-bold text-sm px-8 py-3.5 rounded-xl transition-all duration-200 shadow-[0_0_20px_rgba(0,224,84,0.4)] flex items-center space-x-2 group cursor-pointer"
                 >
-                  <span>Detailed Match Analysis</span>
+                  <span>{t.detailedAnalysisButton}</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </button>
               </motion.div>
@@ -652,16 +629,17 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                 className="space-y-3"
               >
                 <div className="inline-flex items-center space-x-2 bg-[#FF8000]/15 border border-[#FF8000]/40 px-4 py-1.5 rounded-full text-[#FF8000] text-xs font-bold tracking-wider uppercase">
-                  <span>☯️ PARALLEL UNIVERSES — NO SHARED FILMS</span>
+                  <span>{t.parallelBadge}</span>
                 </div>
 
                 <h2 className="text-2xl md:text-3xl font-black text-white leading-tight">
-                  No Shared Films Found Yet!
+                  {t.parallelTitle}
                 </h2>
 
                 <p className="text-[#9AB0C6] text-sm md:text-base leading-relaxed max-w-md mx-auto">
-                  <span className="text-[#00E054] font-semibold">{name1}</span> and{" "}
-                  <span className="text-[#40BCF4] font-semibold">{name2}</span> haven't logged any shared films yet. Check out top recommendations from each other's profiles below!
+                  {t.parallelBodyBeforeNames ? `${t.parallelBodyBeforeNames} ` : ""}
+                  <span className="text-[#00E054] font-semibold">{name1}</span> {t.parallelBetweenNames}{" "}
+                  <span className="text-[#40BCF4] font-semibold">{name2}</span> {t.parallelAfterNames}
                 </p>
               </motion.div>
 
@@ -672,7 +650,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                 onClick={onComplete}
                 className="bg-[#00E054] hover:bg-[#00c549] text-black font-bold text-sm px-6 py-3.5 rounded-xl transition-all duration-200 shadow-[0_0_25px_rgba(0,224,84,0.4)] flex items-center space-x-2 group cursor-pointer"
               >
-                <span>View Recommendations & Analysis</span>
+                <span>{t.parallelButton}</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </motion.button>
             </div>

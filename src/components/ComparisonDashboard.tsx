@@ -19,10 +19,16 @@ import {
   Crosshair,
   RotateCw,
   RotateCcw,
+  Clapperboard,
+  Star,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { LetterboxdStars } from "./LetterboxdStars";
+import { AvatarImage } from "./AvatarImage";
 import { normalizeTitle, getLetterboxdUrl, getPersonLetterboxdUrl } from "@/lib/letterboxd";
+import { ShareMatchModal } from "./ShareMatchModal";
+import { useLanguage } from "./LanguageProvider";
+import { DASHBOARD_TRANSLATIONS, DashboardTranslations } from "@/lib/i18n";
 
 interface ComparisonDashboardProps {
   result: ComparisonResult;
@@ -106,90 +112,94 @@ const PosterImage: React.FC<{
   );
 };
 
-function getSortGroups(user1Name: string, user2Name: string): SortGroupConfig[] {
+function getSortGroups(
+  user1Name: string,
+  user2Name: string,
+  d: DashboardTranslations
+): SortGroupConfig[] {
   return [
     {
-      category: "Average Rating",
+      category: d.sortAverageCategory,
       options: [
         {
           id: "combined",
-          label: "Highest Rated Together",
-          displayTitle: "Highest Rated Together",
-          category: "Average Rating",
+          label: d.sortCombinedHigh,
+          displayTitle: d.sortCombinedHigh,
+          category: d.sortAverageCategory,
         },
         {
           id: "combined_low",
-          label: "Lowest Rated Together",
-          displayTitle: "Lowest Rated Together",
-          category: "Average Rating",
+          label: d.sortCombinedLow,
+          displayTitle: d.sortCombinedLow,
+          category: d.sortAverageCategory,
         },
       ],
     },
     {
-      category: "Release Year",
+      category: d.sortYearCategory,
       options: [
         {
           id: "year_desc",
-          label: "Newest First",
-          displayTitle: "Release Year (Newest)",
-          category: "Release Year",
+          label: d.sortYearDesc,
+          displayTitle: d.sortYearDescTitle,
+          category: d.sortYearCategory,
         },
         {
           id: "year_asc",
-          label: "Oldest First",
-          displayTitle: "Release Year (Oldest)",
-          category: "Release Year",
+          label: d.sortYearAsc,
+          displayTitle: d.sortYearAscTitle,
+          category: d.sortYearCategory,
         },
       ],
     },
     {
-      category: "Film Title",
+      category: d.sortTitleCategory,
       options: [
         {
           id: "title_asc",
-          label: "Film Title (A-Z)",
-          displayTitle: "Film Title (A-Z)",
-          category: "Film Title",
+          label: d.sortTitleAsc,
+          displayTitle: d.sortTitleAsc,
+          category: d.sortTitleCategory,
         },
         {
           id: "title_desc",
-          label: "Film Title (Z-A)",
-          displayTitle: "Film Title (Z-A)",
-          category: "Film Title",
+          label: d.sortTitleDesc,
+          displayTitle: d.sortTitleDesc,
+          category: d.sortTitleCategory,
         },
       ],
     },
     {
-      category: `${user1Name}'s Rating`,
+      category: d.sortUserRatingCategory(user1Name),
       options: [
         {
           id: "user1_high",
-          label: "Highest Rated",
-          displayTitle: `${user1Name}: Highest`,
-          category: `${user1Name}'s Rating`,
+          label: d.sortUserHigh,
+          displayTitle: d.sortUserHighTitle(user1Name),
+          category: d.sortUserRatingCategory(user1Name),
         },
         {
           id: "user1_low",
-          label: "Lowest Rated",
-          displayTitle: `${user1Name}: Lowest`,
-          category: `${user1Name}'s Rating`,
+          label: d.sortUserLow,
+          displayTitle: d.sortUserLowTitle(user1Name),
+          category: d.sortUserRatingCategory(user1Name),
         },
       ],
     },
     {
-      category: `${user2Name}'s Rating`,
+      category: d.sortUserRatingCategory(user2Name),
       options: [
         {
           id: "user2_high",
-          label: "Highest Rated",
-          displayTitle: `${user2Name}: Highest`,
-          category: `${user2Name}'s Rating`,
+          label: d.sortUserHigh,
+          displayTitle: d.sortUserHighTitle(user2Name),
+          category: d.sortUserRatingCategory(user2Name),
         },
         {
           id: "user2_low",
-          label: "Lowest Rated",
-          displayTitle: `${user2Name}: Lowest`,
-          category: `${user2Name}'s Rating`,
+          label: d.sortUserLow,
+          displayTitle: d.sortUserLowTitle(user2Name),
+          category: d.sortUserRatingCategory(user2Name),
         },
       ],
     },
@@ -198,14 +208,18 @@ function getSortGroups(user1Name: string, user2Name: string): SortGroupConfig[] 
 
 const getMovieYearAndDirector = formatMovieYearAndDirector;
 
-const DEFAULT_AVATAR = "/empty-avatar.webp";
-
 const UnifyingPersonCard: React.FC<{
   person: PersonSynergy;
   role: "director" | "actor";
   sharedMovies: MatchedMovie[];
 }> = ({ person, role, sharedMovies }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+  const { language } = useLanguage();
+  const d = DASHBOARD_TRANSLATIONS[language];
 
   const sortedFilms = useMemo(() => {
     const movieByTitle = new Map<string, MatchedMovie>();
@@ -222,6 +236,34 @@ const UnifyingPersonCard: React.FC<{
       }));
   }, [person.filmTitles, sharedMovies]);
 
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearLongPressTimer();
+  }, []);
+
+  // Mobilde boşluğa dokunulduğunda (kart + popup dışı) listeyi kapat
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleOutsidePointerDown = (e: PointerEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (wrapperRef.current && target && !wrapperRef.current.contains(target)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    document.addEventListener("touchstart", handleOutsidePointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown, true);
+      document.removeEventListener("touchstart", handleOutsidePointerDown, true);
+    };
+  }, [isOpen]);
+
   const handleMouseEnter = () => {
     setIsOpen(true);
   };
@@ -230,13 +272,46 @@ const UnifyingPersonCard: React.FC<{
     setIsOpen(false);
   };
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (person.filmTitles.length === 0) return;
+    clearLongPressTimer();
+    longPressTriggeredRef.current = false;
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartPosRef.current = { x: touch.clientX, y: touch.clientY };
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      setIsOpen(true);
+      if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+        navigator.vibrate(12);
+      }
+    }, 360);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (!touchStartPosRef.current || !longPressTimerRef.current) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const dx = Math.abs(touch.clientX - touchStartPosRef.current.x);
+    const dy = Math.abs(touch.clientY - touchStartPosRef.current.y);
+    if (dx > 10 || dy > 10) {
+      clearLongPressTimer();
+      touchStartPosRef.current = null;
+    }
+  };
+
+  const handleTouchEndOrCancel = () => {
+    clearLongPressTimer();
+    touchStartPosRef.current = null;
+  };
+
   const isDirector = role === "director";
-  const badgeEmoji = isDirector ? "🎬" : "⭐";
-  const badgeTitle = isDirector ? "THE UNIFYING DIRECTOR" : "THE UNIFYING ACTOR";
-  const avgStarColor = isDirector ? "text-[#00E054]" : "text-[#FF8000]";
+  const RoleIcon = isDirector ? Clapperboard : Star;
+  const badgeTitle = isDirector ? d.unifyingDirectorBadge : d.unifyingActorBadge;
 
   return (
     <div
+      ref={wrapperRef}
       className="relative w-full"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
@@ -245,21 +320,37 @@ const UnifyingPersonCard: React.FC<{
         href={person.letterboxdUrl || getPersonLetterboxdUrl(person.name, role)}
         target="_blank"
         rel="noopener noreferrer"
-        className={`relative bg-[#14181C]/90 border rounded-xl py-2 px-3 sm:py-2.5 sm:px-3.5 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md group/card cursor-pointer block ${
+        style={{ WebkitTouchCallout: "none" }}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEndOrCancel}
+        onTouchCancel={handleTouchEndOrCancel}
+        onContextMenu={(e) => {
+          if (touchStartPosRef.current || longPressTriggeredRef.current) {
+            e.preventDefault();
+          }
+        }}
+        onClick={(e) => {
+          if (longPressTriggeredRef.current) {
+            e.preventDefault();
+            longPressTriggeredRef.current = false;
+          }
+        }}
+        className={`relative bg-gradient-to-br from-[#40BCF4]/[0.05] via-[#14191F]/95 to-[#14191F] border rounded-xl py-2.5 px-3.5 sm:py-3 sm:px-4 flex flex-col justify-center space-y-1.5 text-center sm:text-left transition-all shadow-md group/card cursor-pointer block select-none ${
           isOpen
-            ? "border-[#40BCF4] shadow-[0_0_20px_rgba(64,188,244,0.22)]"
-            : "border-[#2C3440] hover:border-[#40BCF4]/50 hover:shadow-[0_0_15px_rgba(64,188,244,0.12)]"
+            ? "border-[#40BCF4] shadow-[0_0_22px_rgba(64,188,244,0.2)]"
+            : "border-[#2A3441] hover:border-[#40BCF4]/55 hover:shadow-[0_0_16px_rgba(64,188,244,0.12)]"
         }`}
-        title={`${person.name} on Letterboxd`}
+        title={d.personOnLetterboxd(person.name)}
       >
         <div className="flex items-center justify-between">
-          <div className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-amber-500/15 border border-amber-500/30 text-amber-400 tracking-wider uppercase">
-            <span>{badgeEmoji}</span>
+          <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-[#40BCF4]/10 border border-[#40BCF4]/25 text-[#40BCF4] tracking-wider uppercase">
+            <RoleIcon className="w-3 h-3 shrink-0" />
             <span>{badgeTitle}</span>
           </div>
           <ExternalLink
-            className={`w-3 h-3 transition-colors shrink-0 ${
-              isOpen ? "text-[#40BCF4]" : "text-[#9AB0C6]/50 group-hover/card:text-[#40BCF4]"
+            className={`w-3.5 h-3.5 transition-colors shrink-0 ${
+              isOpen ? "text-[#40BCF4]" : "text-[#9AB0C6]/45 group-hover/card:text-[#40BCF4]"
             }`}
           />
         </div>
@@ -273,66 +364,66 @@ const UnifyingPersonCard: React.FC<{
         </div>
 
         <div className="flex items-center justify-center sm:justify-start space-x-1.5 text-[11px] sm:text-xs font-semibold text-[#9AB0C6]">
-          <span>Avg:</span>
-          <span className={`${avgStarColor} font-black`}>
-            ★ {person.averageRating.toFixed(1)}
+          <span>{d.avgLabel}</span>
+          <span className="inline-flex items-center space-x-1">
+            <span className="text-[#40BCF4] font-black">★</span>
+            <span className="text-white font-bold">{person.averageRating.toFixed(1)}</span>
           </span>
-          <span>•</span>
-          <span>
-            {person.sharedFilmsCount} Shared{" "}
-            {person.sharedFilmsCount === 1 ? "Film" : "Films"}
-          </span>
+          <span className="text-[#4A5868]">•</span>
+          <span>{d.personSharedFilmsCount(person.sharedFilmsCount)}</span>
         </div>
       </a>
 
-      {/* Hover Popup Box - En tepede görünür (bottom-[calc(100%+10px)]), altında/üstünde engel kalmaz */}
-      <AnimatePresence>
-        {isOpen && person.filmTitles.length > 0 && (
-          <motion.div
-            initial={{ opacity: 0, y: 6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.96 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
-            className="absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-[100] w-[270px] sm:w-[320px] pointer-events-auto"
-            onMouseEnter={handleMouseEnter}
-            onMouseLeave={handleMouseLeave}
-          >
-            {/* Görünmez hover köprüsü: kart ile kutucuk arasındaki boşlukta farenin kopmasını engeller */}
-            <div className="absolute -bottom-3 inset-x-0 h-3" />
+      {/* Hover / Mobile Long-Press Popup Box */}
+      <div className="absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 z-[100] w-[min(320px,calc(100vw-2.5rem))] pointer-events-none">
+        <AnimatePresence>
+          {isOpen && person.filmTitles.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 6, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 4, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: "easeOut" }}
+              className="relative w-full pointer-events-auto"
+              onMouseEnter={handleMouseEnter}
+              onMouseLeave={handleMouseLeave}
+            >
+              {/* Görünmez hover köprüsü: kart ile kutucuk arasındaki boşlukta farenin kopmasını engeller */}
+              <div className="absolute -bottom-3 inset-x-0 h-3" />
 
-            {/* Tooltip Card Body */}
-            <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#40BCF4]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(64,188,244,0.3)] rounded-xl p-2.5 sm:p-3 text-left">
-              <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#2C3440]/80">
-                <span className="text-[10px] font-bold text-[#40BCF4] uppercase tracking-wider flex items-center gap-1.5">
-                  <span>{badgeEmoji}</span>
-                  <span>Shared Films ({person.filmTitles.length})</span>
-                </span>
-                <span className="text-[9px] text-[#9AB0C6]/70 font-medium">
-                  Letterboxd
-                </span>
+              {/* Tooltip Card Body */}
+              <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#40BCF4]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(64,188,244,0.3)] rounded-xl p-2.5 sm:p-3 text-left">
+                <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#2C3440]/80">
+                  <span className="text-[10px] font-bold text-[#40BCF4] uppercase tracking-wider flex items-center gap-1.5">
+                    <RoleIcon className="w-3 h-3 shrink-0" />
+                    <span>{d.personTooltipSharedFilms(person.filmTitles.length)}</span>
+                  </span>
+                  <span className="text-[9px] text-[#9AB0C6]/70 font-medium">
+                    Letterboxd
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1 py-0.5">
+                  {sortedFilms.map((item, idx) => (
+                    <a
+                      key={item.movie?.slug || `${item.title}-${idx}`}
+                      href={getLetterboxdUrl(item.movie || { filmTitle: item.title })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={d.filmOnLetterboxd(item.title)}
+                      className="inline-flex items-center text-[10.5px] font-semibold text-white/90 bg-[#14181C] border border-[#3B4656] hover:border-[#40BCF4] hover:text-[#40BCF4] px-2 py-0.5 rounded-md leading-normal transition-colors"
+                    >
+                      {item.title}
+                    </a>
+                  ))}
+                </div>
+
+                {/* Arrow caret pointing down to the card */}
+                <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-[#1B2228] border-b border-r border-[#40BCF4]/70 shadow-sm pointer-events-none" />
               </div>
-
-              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1 py-0.5">
-                {sortedFilms.map((item, idx) => (
-                  <a
-                    key={item.movie?.slug || `${item.title}-${idx}`}
-                    href={getLetterboxdUrl(item.movie || { filmTitle: item.title })}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={`${item.title} on Letterboxd`}
-                    className="inline-flex items-center text-[10.5px] font-semibold text-white/90 bg-[#14181C] border border-[#3B4656] hover:border-[#40BCF4] hover:text-[#40BCF4] px-2 py-0.5 rounded-md leading-normal transition-colors"
-                  >
-                    {item.title}
-                  </a>
-                ))}
-              </div>
-
-              {/* Arrow caret pointing down to the card */}
-              <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-[#1B2228] border-b border-r border-[#40BCF4]/70 shadow-sm pointer-events-none" />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 };
@@ -343,6 +434,9 @@ export const ComparisonDashboard = ({
   prefetchedWatchlist = null,
   isWatchlistPrefetching = false,
 }: ComparisonDashboardProps) => {
+  const { language } = useLanguage();
+  const d = DASHBOARD_TRANSLATIONS[language];
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"all" | "favorites" | "hottakes">("all");
   const [sortBy, setSortBy] = useState<SortOption>("combined");
   const [isSortOpen, setIsSortOpen] = useState(false);
@@ -527,8 +621,8 @@ export const ComparisonDashboard = ({
   const getCriticPersona = (avg: number) => {
     if (avg < 2.3) {
       return {
-        title: "Star Nemesis",
-        desc: "Tough to please, stingy with ratings",
+        title: d.personaStarNemesisTitle,
+        desc: d.personaStarNemesisDesc,
         color: "#FF4D4D",
         bgColor: "bg-[#FF4D4D]/15",
         borderColor: "border-[#FF4D4D]/40",
@@ -537,8 +631,8 @@ export const ComparisonDashboard = ({
       };
     } else if (avg <= 3.2) {
       return {
-        title: "Sober Cinephile",
-        desc: "Selective, balanced, and analytical",
+        title: d.personaSoberTitle,
+        desc: d.personaSoberDesc,
         color: "#FF8000",
         bgColor: "bg-[#FF8000]/15",
         borderColor: "border-[#FF8000]/40",
@@ -547,8 +641,8 @@ export const ComparisonDashboard = ({
       };
     } else if (avg <= 4.1) {
       return {
-        title: "People's Jury",
-        desc: "Always keeps good faith",
+        title: d.personaPeopleJuryTitle,
+        desc: d.personaPeopleJuryDesc,
         color: "#40BCF4",
         bgColor: "bg-[#40BCF4]/15",
         borderColor: "border-[#40BCF4]/40",
@@ -557,8 +651,8 @@ export const ComparisonDashboard = ({
       };
     } else {
       return {
-        title: "Letterboxd Angel",
-        desc: "Welcomes every film with open arms",
+        title: d.personaAngelTitle,
+        desc: d.personaAngelDesc,
         color: "#00E054",
         bgColor: "bg-[#00E054]/15",
         borderColor: "border-[#00E054]/40",
@@ -810,10 +904,10 @@ export const ComparisonDashboard = ({
       }
 
       if (sortBy === "title_asc") {
-        return a.filmTitle.localeCompare(b.filmTitle, "en", { numeric: true, sensitivity: "base" });
+        return a.filmTitle.localeCompare(b.filmTitle, language, { numeric: true, sensitivity: "base" });
       }
       if (sortBy === "title_desc") {
-        return b.filmTitle.localeCompare(a.filmTitle, "en", { numeric: true, sensitivity: "base" });
+        return b.filmTitle.localeCompare(a.filmTitle, language, { numeric: true, sensitivity: "base" });
       }
 
       if (sortBy === "user1_high") {
@@ -869,7 +963,7 @@ export const ComparisonDashboard = ({
         if (a.ratingDiff !== b.ratingDiff) return a.ratingDiff - b.ratingDiff;
         const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
         if (yearDiff !== 0) return yearDiff;
-        return a.filmTitle.localeCompare(b.filmTitle, "en", { numeric: true, sensitivity: "base" });
+        return a.filmTitle.localeCompare(b.filmTitle, language, { numeric: true, sensitivity: "base" });
       }
 
       // Default ("combined"): Highest combined average rating with mutual-rated priority & tie-breakers
@@ -879,7 +973,7 @@ export const ComparisonDashboard = ({
       if (a.ratingDiff !== b.ratingDiff) return a.ratingDiff - b.ratingDiff;
       const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
       if (yearDiff !== 0) return yearDiff;
-      return a.filmTitle.localeCompare(b.filmTitle, "en", { numeric: true, sensitivity: "base" });
+      return a.filmTitle.localeCompare(b.filmTitle, language, { numeric: true, sensitivity: "base" });
     });
 
     return sorted;
@@ -889,7 +983,7 @@ export const ComparisonDashboard = ({
   const displayedMovies = filteredMovies.slice(0, visibleCount);
   const hasMore = visibleCount < filteredMovies.length;
 
-  const sortGroups = getSortGroups(result.user1.displayName, result.user2.displayName);
+  const sortGroups = getSortGroups(result.user1.displayName, result.user2.displayName, d);
   let currentSortConfig = sortGroups[0].options[0];
   for (const group of sortGroups) {
     const found = group.options.find((opt) => opt.id === sortBy);
@@ -900,10 +994,10 @@ export const ComparisonDashboard = ({
   }
 
   return (
-    <div className="min-h-screen bg-[#14181C] text-white p-4 md:p-8 select-none">
-      <div className="max-w-4xl mx-auto space-y-8">
+    <div className="min-h-[100dvh] bg-[#14181C] text-white px-3.5 py-5 sm:p-6 md:p-8 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] select-none">
+      <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
         {/* Top Header & Navigation */}
-        <div className="flex flex-col md:flex-row items-center justify-between border-b border-[#2C3440] pb-6 gap-4">
+        <div className="flex flex-col md:flex-row items-center justify-between border-b border-[#2C3440] pb-5 sm:pb-6 gap-3.5 sm:gap-4">
           <div className="flex items-center space-x-3">
             <div className="flex items-center space-x-1">
               <span className="w-3.5 h-3.5 rounded-full bg-[#FF8000]" />
@@ -913,16 +1007,17 @@ export const ComparisonDashboard = ({
             <h1 className="text-2xl font-bold font-sans">Matchboxd</h1>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-2.5 sm:space-x-3">
             <motion.button
               type="button"
+              onClick={() => setIsShareModalOpen(true)}
               whileHover={{ scale: 1.03, y: -1 }}
               whileTap={{ scale: 0.94, y: 1 }}
               transition={{ type: "spring", stiffness: 500, damping: 25 }}
-              className="flex items-center space-x-2 bg-[#FF8000] hover:bg-[#e67300] text-black font-semibold px-4 py-2 rounded-lg text-sm shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none"
+              className="flex items-center space-x-2 bg-[#FF8000] hover:bg-[#e67300] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
             >
-              <Share2 className="w-4 h-4 text-black transition-transform duration-200 group-hover:scale-110" />
-              <span>Share Match</span>
+              <Share2 className="w-4 h-4 text-black transition-transform duration-200 group-hover:scale-110 shrink-0" />
+              <span>{d.shareMatch}</span>
             </motion.button>
 
             <motion.button
@@ -931,10 +1026,10 @@ export const ComparisonDashboard = ({
               whileHover={{ scale: 1.03, y: -1 }}
               whileTap={{ scale: 0.94, y: 1 }}
               transition={{ type: "spring", stiffness: 500, damping: 25 }}
-              className="flex items-center space-x-2 bg-[#00E054] hover:bg-[#00c549] text-black font-semibold px-4 py-2 rounded-lg text-sm shadow-[0_0_16px_rgba(0,224,84,0.28)] hover:shadow-[0_0_24px_rgba(0,224,84,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none"
+              className="flex items-center space-x-2 bg-[#00E054] hover:bg-[#00c549] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(0,224,84,0.28)] hover:shadow-[0_0_24px_rgba(0,224,84,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
             >
-              <RefreshCw className="w-4 h-4 transition-transform duration-300 group-hover:rotate-90" />
-              <span>New Match</span>
+              <RefreshCw className="w-4 h-4 transition-transform duration-300 group-hover:rotate-90 shrink-0" />
+              <span>{d.newMatch}</span>
             </motion.button>
           </div>
         </div>
@@ -944,7 +1039,7 @@ export const ComparisonDashboard = ({
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
-          className="relative bg-gradient-to-r from-[#1B2228] via-[#242C34] to-[#1B2228] border border-[#2C3440] rounded-2xl px-10 sm:px-14 md:px-18 py-4 sm:py-5 pb-9 sm:pb-10 shadow-2xl min-h-[270px] sm:min-h-[250px] md:min-h-0 md:h-[242px] flex flex-col justify-center select-none group/banner"
+          className="relative bg-gradient-to-r from-[#1B2228] via-[#242C34] to-[#1B2228] border border-[#2C3440] rounded-2xl px-4 sm:px-14 md:px-18 py-5 pb-10 shadow-2xl h-[380px] md:h-[242px] flex flex-col justify-center select-none group/banner"
         >
           {/* Subtle Ambient Background Glow */}
           <div className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none">
@@ -959,25 +1054,25 @@ export const ComparisonDashboard = ({
             />
           </div>
 
-          {/* 3. KONTROLLER: Gezinme Okları (ChevronLeft & ChevronRight) */}
+          {/* 3. KONTROLLER: Gezinme Okları (Desktop side arrows, mobile swipe + bottom mini arrows) */}
           <button
             type="button"
             onClick={() => setBannerSlide((prev) => (prev === 0 ? 2 : ((prev - 1) as 0 | 1 | 2)))}
-            className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
-            title="Previous slide"
-            aria-label="Previous slide"
+            className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
+            title={d.previousSlide}
+            aria-label={d.previousSlide}
           >
-            <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+            <ChevronLeft className="w-5 h-5" />
           </button>
 
           <button
             type="button"
             onClick={() => setBannerSlide((prev) => (prev === 2 ? 0 : ((prev + 1) as 0 | 1 | 2)))}
-            className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
-            title="Next slide"
-            aria-label="Next slide"
+            className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
+            title={d.nextSlide}
+            aria-label={d.nextSlide}
           >
-            <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+            <ChevronRight className="w-5 h-5" />
           </button>
 
           {/* Carousel Slides Container with AnimatePresence (Ortadaki daraltılmış alan) */}
@@ -995,7 +1090,7 @@ export const ComparisonDashboard = ({
                 >
                   <div className="space-y-2 text-center md:text-left">
                     <span className="text-xs font-bold tracking-widest text-[#9AB0C6] uppercase">
-                      Compatibility Score
+                      {d.compatibilityScore}
                     </span>
                     <div className="flex items-center justify-center md:justify-start space-x-3">
                       <span className="text-5xl md:text-6xl font-black text-white">
@@ -1003,29 +1098,30 @@ export const ComparisonDashboard = ({
                       </span>
                       {result.matchPercentage === 0 || result.isGenreMatchFallback ? (
                         <span className="bg-[#FF8000]/20 border border-[#FF8000]/40 text-[#FF8000] text-xs font-bold px-3 py-1 rounded-full">
-                          ☯️ Parallel Universes
+                          {d.parallelPill}
                         </span>
                       ) : (
                         <span className="bg-[#00E054]/20 border border-[#00E054]/40 text-[#00E054] text-xs font-bold px-3 py-1 rounded-full">
-                          Cinephile Match
+                          {d.matchPill}
                         </span>
                       )}
                     </div>
                     <p className="text-[#9AB0C6] text-sm max-w-xl">
-                      Comparing <span className="text-white font-semibold">{result.user1.displayName}</span>{" "}
-                      <span className="text-[#9AB0C6] text-xs font-medium">(@{result.user1.username})</span> and{" "}
+                      {d.comparingPrefix ? `${d.comparingPrefix} ` : ""}
+                      <span className="text-white font-semibold">{result.user1.displayName}</span>{" "}
+                      <span className="text-[#9AB0C6] text-xs font-medium">(@{result.user1.username})</span>{" "}
+                      {d.comparingBetween}{" "}
                       <span className="text-white font-semibold">{result.user2.displayName}</span>{" "}
-                      <span className="text-[#9AB0C6] text-xs font-medium">(@{result.user2.username})</span>.
-                      {result.matchPercentage === 0 ? (
-                        " No shared films found yet!"
-                      ) : (
-                        ` Calculated from ${result.sharedMovies.length} shared films.`
-                      )}
+                      <span className="text-[#9AB0C6] text-xs font-medium">(@{result.user2.username})</span>
+                      {language === "tr" ? " karşılaştırılıyor." : "."}
+                      {result.matchPercentage === 0
+                        ? d.comparingSuffixEmpty
+                        : d.comparingSuffixCount(result.sharedMovies.length)}
                     </p>
                     {result.isGenreMatchFallback && (
                       <div className="mt-2 inline-flex items-center space-x-1.5 bg-[#FF8000]/15 border border-[#FF8000]/30 text-[#FF8000] text-xs px-3.5 py-1.5 rounded-lg font-medium">
                         <Flame className="w-3.5 h-3.5 text-[#FF8000]" />
-                        <span>No shared films found; top recommendations from each other&apos;s profiles are shown below.</span>
+                        <span>{d.genreFallbackNotice}</span>
                       </div>
                     )}
                   </div>
@@ -1035,14 +1131,10 @@ export const ComparisonDashboard = ({
                     {/* User 1 */}
                     <div className="text-center max-w-[110px] sm:max-w-[120px]">
                       <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#1B2228] border-2 border-[#00E054] overflow-hidden flex items-center justify-center font-black text-xl text-[#00E054] shadow-lg mx-auto">
-                        <img
-                          src={result.user1.avatarUrl || DEFAULT_AVATAR}
+                        <AvatarImage
+                          src={result.user1.avatarUrl}
                           alt={result.user1.displayName}
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
-                          onError={(e) => {
-                            e.currentTarget.src = DEFAULT_AVATAR;
-                          }}
                         />
                       </div>
                       <span className="text-xs text-white font-bold mt-1.5 block truncate max-w-[110px] sm:max-w-[120px]" title={result.user1.displayName}>
@@ -1060,14 +1152,10 @@ export const ComparisonDashboard = ({
                     {/* User 2 */}
                     <div className="text-center max-w-[110px] sm:max-w-[120px]">
                       <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#1B2228] border-2 border-[#40BCF4] overflow-hidden flex items-center justify-center font-black text-xl text-[#40BCF4] shadow-lg mx-auto">
-                        <img
-                          src={result.user2.avatarUrl || DEFAULT_AVATAR}
+                        <AvatarImage
+                          src={result.user2.avatarUrl}
                           alt={result.user2.displayName}
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
-                          onError={(e) => {
-                            e.currentTarget.src = DEFAULT_AVATAR;
-                          }}
                         />
                       </div>
                       <span className="text-xs text-white font-bold mt-1.5 block truncate max-w-[110px] sm:max-w-[120px]" title={result.user2.displayName}>
@@ -1093,16 +1181,16 @@ export const ComparisonDashboard = ({
                   <div className="flex flex-col sm:flex-row items-center sm:items-start justify-between gap-1.5 text-center sm:text-left">
                     <div>
                       <span className="text-xs font-bold tracking-widest text-[#9AB0C6] uppercase block">
-                        Rating Generosity
+                        {d.ratingGenerosity}
                       </span>
                       <p className="text-xs text-[#9AB0C6] mt-0.5">
-                        Rating generosity and critic personas across shared films
+                        {d.ratingGenerosityDesc}
                       </p>
                     </div>
                     <span className="text-[11px] font-semibold px-3 py-1 rounded-full bg-[#1B2228] border border-[#2C3440] text-[#9AB0C6] shrink-0">
                       {user1RatedShared.length > 0
-                        ? `${user1RatedShared.length} Shared Ratings`
-                        : "Overall Profile Average"}
+                        ? d.sharedRatingsPill(user1RatedShared.length)
+                        : d.overallProfileAvgPill}
                     </span>
                   </div>
 
@@ -1111,15 +1199,11 @@ export const ComparisonDashboard = ({
                     {/* User 1 Sol Kanat */}
                     <div className="flex items-center space-x-3 justify-center md:justify-start">
                       <div className="relative shrink-0">
-                        <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[#1B2228] border-2 border-[#00E054] overflow-hidden shadow-lg">
-                          <img
-                            src={result.user1.avatarUrl || DEFAULT_AVATAR}
+                        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#1B2228] border-2 border-[#00E054] overflow-hidden shadow-lg">
+                          <AvatarImage
+                            src={result.user1.avatarUrl}
                             alt={result.user1.displayName}
-                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
-                            onError={(e) => {
-                              e.currentTarget.src = DEFAULT_AVATAR;
-                            }}
                           />
                         </div>
                         <span className="absolute -bottom-1 -right-1 text-sm bg-[#14181C] rounded-full p-0.5 shadow-md">
@@ -1146,7 +1230,7 @@ export const ComparisonDashboard = ({
                     <div className="w-full md:w-48 lg:w-52 flex flex-col items-center justify-center space-y-1.5 px-2">
                       <div className="flex justify-between w-full text-[10px] font-bold text-[#9AB0C6]">
                         <span className="text-[#00E054] font-semibold">{user1GenerosityPct}%</span>
-                        <span className="text-[#9AB0C6] uppercase tracking-wider text-[9px]">Rating Balance</span>
+                        <span className="text-[#9AB0C6] uppercase tracking-wider text-[9px]">{d.ratingBalance}</span>
                         <span className="text-[#40BCF4] font-semibold">{user2GenerosityPct}%</span>
                       </div>
 
@@ -1168,10 +1252,10 @@ export const ComparisonDashboard = ({
 
                       <span className="text-[11px] font-medium text-[#9AB0C6] text-center">
                         {generosityDiff < 0.1
-                          ? "Balanced (Rating standards are very close)"
+                          ? d.generosityBalanced
                           : user1DisplayAvg > user2DisplayAvg
-                          ? `${result.user1.displayName} is +${generosityDiff.toFixed(1)} ★ more generous`
-                          : `${result.user2.displayName} is +${generosityDiff.toFixed(1)} ★ more generous`}
+                          ? d.generosityMore(result.user1.displayName, generosityDiff.toFixed(1))
+                          : d.generosityMore(result.user2.displayName, generosityDiff.toFixed(1))}
                       </span>
                     </div>
 
@@ -1194,15 +1278,11 @@ export const ComparisonDashboard = ({
                         </div>
                       </div>
                       <div className="relative shrink-0 order-2 md:order-2">
-                        <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-full bg-[#1B2228] border-2 border-[#40BCF4] overflow-hidden shadow-lg">
-                          <img
-                            src={result.user2.avatarUrl || DEFAULT_AVATAR}
+                        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#1B2228] border-2 border-[#40BCF4] overflow-hidden shadow-lg">
+                          <AvatarImage
+                            src={result.user2.avatarUrl}
                             alt={result.user2.displayName}
-                            referrerPolicy="no-referrer"
                             className="w-full h-full object-cover"
-                            onError={(e) => {
-                              e.currentTarget.src = DEFAULT_AVATAR;
-                            }}
                           />
                         </div>
                         <span className="absolute -bottom-1 -right-1 text-sm bg-[#14181C] rounded-full p-0.5 shadow-md">
@@ -1226,16 +1306,16 @@ export const ComparisonDashboard = ({
                   <div className="flex flex-col sm:flex-row items-center sm:items-start justify-between gap-1 text-center sm:text-left">
                     <div>
                       <span className="text-[10px] sm:text-[11px] font-bold tracking-widest text-[#9AB0C6] uppercase block">
-                        CINEMA SYNERGY: CAST &amp; CREW
+                        {d.cinemaSynergyTitle}
                       </span>
                       <p className="text-[10px] sm:text-[11px] text-[#9AB0C6] mt-0.5">
-                        Directors and actors where your ratings peak together
+                        {d.cinemaSynergyDesc}
                       </p>
                     </div>
                     <span className="text-[10px] sm:text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#1B2228] border border-[#2C3440] text-[#9AB0C6] shrink-0">
                       {cinemaSynergy.totalSharedFilms > 0
-                        ? `${cinemaSynergy.totalSharedFilms} Shared Films`
-                        : "No Shared Films"}
+                        ? d.synergySharedFilmsPill(cinemaSynergy.totalSharedFilms)
+                        : d.synergyNoSharedFilms}
                     </span>
                   </div>
 
@@ -1249,20 +1329,20 @@ export const ComparisonDashboard = ({
                         sharedMovies={result.sharedMovies}
                       />
                     ) : (
-                      <div className="bg-[#14181C]/90 border border-[#2C3440] rounded-xl py-1.5 px-3 sm:py-2 sm:px-3.5 flex flex-col justify-center space-y-0.5 sm:space-y-1 text-center sm:text-left transition-all shadow-md">
+                      <div className="bg-gradient-to-br from-[#40BCF4]/[0.03] via-[#14191F]/95 to-[#14191F] border border-[#2A3441] rounded-xl py-2 px-3.5 sm:py-2.5 sm:px-4 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md">
                         <div className="flex items-center justify-center sm:justify-start">
-                          <div className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-amber-500/15 border border-amber-500/30 text-amber-400 tracking-wider uppercase">
-                            <span>🎬</span>
-                            <span>THE UNIFYING DIRECTOR</span>
+                          <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-[#40BCF4]/10 border border-[#40BCF4]/25 text-[#40BCF4] tracking-wider uppercase">
+                            <Clapperboard className="w-3 h-3 shrink-0" />
+                            <span>{d.unifyingDirectorBadge}</span>
                           </div>
                         </div>
 
                         <div className="py-1 space-y-0.5">
                           <div className="text-xs sm:text-sm font-bold text-[#9AB0C6]">
-                            Henüz Ortak Yönetmen Yok
+                            {d.noDirectorYetTitle}
                           </div>
                           <p className="text-[10px] sm:text-[11px] text-[#9AB0C6]/70 truncate">
-                            Güvenilir sinerji tespiti için en az 2 ortak filmli bir yönetmen gereklidir.
+                            {d.noDirectorYetDesc}
                           </p>
                         </div>
                       </div>
@@ -1276,20 +1356,20 @@ export const ComparisonDashboard = ({
                         sharedMovies={result.sharedMovies}
                       />
                     ) : (
-                      <div className="bg-[#14181C]/90 border border-[#2C3440] rounded-xl py-1.5 px-3 sm:py-2 sm:px-3.5 flex flex-col justify-center space-y-0.5 sm:space-y-1 text-center sm:text-left transition-all shadow-md">
+                      <div className="bg-gradient-to-br from-[#40BCF4]/[0.03] via-[#14191F]/95 to-[#14191F] border border-[#2A3441] rounded-xl py-2 px-3.5 sm:py-2.5 sm:px-4 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md">
                         <div className="flex items-center justify-center sm:justify-start">
-                          <div className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-amber-500/15 border border-amber-500/30 text-amber-400 tracking-wider uppercase">
-                            <span>⭐</span>
-                            <span>THE UNIFYING ACTOR</span>
+                          <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-[#40BCF4]/10 border border-[#40BCF4]/25 text-[#40BCF4] tracking-wider uppercase">
+                            <Star className="w-3 h-3 shrink-0" />
+                            <span>{d.unifyingActorBadge}</span>
                           </div>
                         </div>
 
                         <div className="py-1 space-y-0.5">
                           <div className="text-xs sm:text-sm font-bold text-[#9AB0C6]">
-                            Henüz Ortak Oyuncu Yok
+                            {d.noActorYetTitle}
                           </div>
                           <p className="text-[10px] sm:text-[11px] text-[#9AB0C6]/70 truncate">
-                            Güvenilir sinerji tespiti için en az 2 ortak filmli bir oyuncu gereklidir.
+                            {d.noActorYetDesc}
                           </p>
                         </div>
                       </div>
@@ -1300,12 +1380,20 @@ export const ComparisonDashboard = ({
             </AnimatePresence>
           </div>
 
-          {/* 3. KONTROLLER: Aktif slaytı belirten 3 adet pagination noktası (dots ● ● ●) */}
+          {/* 3. KONTROLLER: Aktif slaytı belirten 3 adet pagination noktası + mobilde mini oklar */}
           <div className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center space-x-2">
             <button
               type="button"
+              onClick={() => setBannerSlide((prev) => (prev === 0 ? 2 : ((prev - 1) as 0 | 1 | 2)))}
+              aria-label={d.previousSlide}
+              className="sm:hidden p-1 text-[#9AB0C6] active:text-white cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setBannerSlide(0)}
-              aria-label="Slide 1: Compatibility Score"
+              aria-label={d.bannerDot1Aria}
               className={`h-1.5 transition-all rounded-full cursor-pointer ${
                 bannerSlide === 0
                   ? "w-6 bg-[#00E054] shadow-[0_0_8px_#00E054]"
@@ -1315,7 +1403,7 @@ export const ComparisonDashboard = ({
             <button
               type="button"
               onClick={() => setBannerSlide(1)}
-              aria-label="Slide 2: Rating Generosity"
+              aria-label={d.bannerDot2Aria}
               className={`h-1.5 transition-all rounded-full cursor-pointer ${
                 bannerSlide === 1
                   ? "w-6 bg-[#FF8000] shadow-[0_0_8px_#FF8000]"
@@ -1325,13 +1413,21 @@ export const ComparisonDashboard = ({
             <button
               type="button"
               onClick={() => setBannerSlide(2)}
-              aria-label="Slide 3: Cinema Synergy: Cast & Crew"
+              aria-label={d.bannerDot3Aria}
               className={`h-1.5 transition-all rounded-full cursor-pointer ${
                 bannerSlide === 2
                   ? "w-6 bg-[#40BCF4] shadow-[0_0_10px_#40BCF4]"
                   : "w-1.5 bg-[#9AB0C6]/40 hover:bg-[#40BCF4]/60"
               }`}
             />
+            <button
+              type="button"
+              onClick={() => setBannerSlide((prev) => (prev === 2 ? 0 : ((prev + 1) as 0 | 1 | 2)))}
+              aria-label={d.nextSlide}
+              className="sm:hidden p-1 text-[#9AB0C6] active:text-white cursor-pointer"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
@@ -1347,7 +1443,7 @@ export const ComparisonDashboard = ({
                 : spotlightSlide === 1
                 ? "border-[#FF8000]/40"
                 : "border-[#40BCF4]/40"
-            } rounded-2xl px-10 sm:px-14 md:px-16 py-6 sm:py-7 pb-9 sm:pb-9 shadow-xl overflow-hidden min-h-[380px] sm:min-h-0 sm:h-[250px] flex flex-col justify-center select-none group/spotlight transition-colors duration-300`}
+            } rounded-2xl px-4 sm:px-14 md:px-16 py-5 sm:py-7 pb-10 sm:pb-9 shadow-xl overflow-hidden h-[416px] sm:h-[250px] flex flex-col justify-center select-none group/spotlight transition-colors duration-300`}
           >
             {/* Ambient Background Glow */}
             <div
@@ -1360,37 +1456,37 @@ export const ComparisonDashboard = ({
               }`}
             />
 
-            {/* Gezinme Okları (ChevronLeft & ChevronRight) */}
+            {/* Gezinme Okları (Desktop side arrows; mobile uses swipe + bottom mini arrows) */}
             <button
               type="button"
               onClick={() => setSpotlightSlide((prev) => (prev === 0 ? 2 : ((prev - 1) as 0 | 1 | 2)))}
-              className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
+              className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
               title={
                 spotlightSlide === 0
-                  ? "Show Watchlist Roulette"
+                  ? d.showRouletteTitle
                   : spotlightSlide === 1
-                  ? "Show Top Agreed"
-                  : "Show Hot Takes"
+                  ? d.showTopAgreedTitle
+                  : d.showHotTakesTitle
               }
-              aria-label="Previous slide"
+              aria-label={d.previousSlide}
             >
-              <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+              <ChevronLeft className="w-5 h-5" />
             </button>
 
             <button
               type="button"
               onClick={() => setSpotlightSlide((prev) => (prev === 2 ? 0 : ((prev + 1) as 0 | 1 | 2)))}
-              className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
+              className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 p-2 rounded-full bg-[#14181C]/85 hover:bg-[#2C3440] text-[#9AB0C6] hover:text-white border border-[#2C3440] transition-all shadow-lg cursor-pointer"
               title={
                 spotlightSlide === 0
-                  ? "Show Hot Takes"
+                  ? d.showHotTakesTitle
                   : spotlightSlide === 1
-                  ? "Show Watchlist Roulette"
-                  : "Show Top Agreed"
+                  ? d.showRouletteTitle
+                  : d.showTopAgreedTitle
               }
-              aria-label="Next slide"
+              aria-label={d.nextSlide}
             >
-              <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+              <ChevronRight className="w-5 h-5" />
             </button>
 
             {/* Carousel Slides Container with AnimatePresence */}
@@ -1408,24 +1504,24 @@ export const ComparisonDashboard = ({
                   >
                     {/* Posters: Fixed arrow-spacer + deck slot so text column X never shifts */}
                     {isTied ? (
-                      <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
+                      <div className="flex items-center shrink-0 space-x-3 sm:space-x-2">
                         {/* Left Arrow Slot (Always reserved width) */}
                         {totalTied > 3 ? (
                           <button
                             type="button"
                             onClick={() => setDeckPageIndex((prev) => Math.max(0, prev - 1))}
                             disabled={safePageIndex === 0}
-                            title="Previous films"
+                            title={d.previousFilmsTitle}
                             className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
                         ) : (
-                          <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                          <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
                         )}
 
                         {/* Stacked Cards Deck (Fixed width box so paging never shifts arrows or text) */}
-                        <div className="relative flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0 group/deck">
+                        <div className="relative flex items-center justify-center w-[208px] sm:w-[244px] h-[150px] sm:h-[176px] shrink-0 group/deck">
                           <AnimatePresence mode="wait">
                             <motion.div
                               key={safePageIndex}
@@ -1433,16 +1529,16 @@ export const ComparisonDashboard = ({
                               animate={{ opacity: 1, x: 0 }}
                               exit={{ opacity: 0, x: -12 }}
                               transition={{ duration: 0.25 }}
-                              className={`flex items-center ${currentDeck.length > 1 ? "-space-x-16 sm:-space-x-14 pr-4" : ""}`}
+                              className={`flex items-center ${currentDeck.length > 1 ? "-space-x-12 sm:-space-x-14 pr-2 sm:pr-4" : ""}`}
                             >
                               {currentDeck.map((movie, idx) => {
                                 let baseStyle = currentDeck.length === 1 ? "rotate-0 z-10" : "-rotate-6 -translate-y-1 z-10";
                                 let hoverStyle = currentDeck.length === 1 ? "" : "group-hover/deck:-translate-x-3 group-hover/deck:-rotate-12";
                                 if (idx === 1) {
-                                  baseStyle = "rotate-6 translate-x-3 z-20";
+                                  baseStyle = "rotate-6 translate-x-2 sm:translate-x-3 z-20";
                                   hoverStyle = "group-hover/deck:translate-x-5 group-hover/deck:rotate-6";
                                 } else if (idx === 2) {
-                                  baseStyle = "rotate-12 translate-x-6 z-30";
+                                  baseStyle = "rotate-12 translate-x-4 sm:translate-x-6 z-30";
                                   hoverStyle = "group-hover/deck:translate-x-12 group-hover/deck:rotate-12";
                                 }
 
@@ -1452,8 +1548,8 @@ export const ComparisonDashboard = ({
                                     href={getLetterboxdUrl(movie)}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    title={`${movie.filmTitle} (${movie.filmYear || ""}) - Open on Letterboxd`}
-                                    className={`w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#14181c] shadow-2xl transition-all duration-300 ease-out cursor-pointer ${baseStyle} ${hoverStyle} hover:!rotate-0 hover:!scale-105 hover:!z-50 hover:border-[#00E054]`}
+                                    title={d.filmOnLetterboxdWithYear(movie.filmTitle, movie.filmYear)}
+                                    className={`w-[84px] h-[126px] sm:w-28 sm:h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#14181c] shadow-2xl transition-all duration-300 ease-out cursor-pointer ${baseStyle} ${hoverStyle} hover:!rotate-0 hover:!scale-105 hover:!z-50 hover:border-[#00E054]`}
                                   >
                                     <PosterImage
                                       src={movie.posterUrl}
@@ -1473,24 +1569,24 @@ export const ComparisonDashboard = ({
                             type="button"
                             onClick={() => setDeckPageIndex((prev) => Math.min(maxDeckPage, prev + 1))}
                             disabled={safePageIndex >= maxDeckPage}
-                            title="Next films"
+                            title={d.nextFilmsTitle}
                             className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
                         ) : (
-                          <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                          <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
                         )}
                       </div>
                     ) : (
                       <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
-                        <div className="w-7 h-7 shrink-0" aria-hidden="true" />
-                        <div className="flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0">
+                        <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
+                        <div className="flex items-center justify-center w-[192px] sm:w-[244px] h-[160px] sm:h-[176px] shrink-0">
                           <a
                             href={getLetterboxdUrl(result.topMatch)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#00E054]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
+                            className="w-24 h-36 sm:w-28 sm:h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#00E054]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
                           >
                             <PosterImage
                               src={result.topMatch.posterUrl}
@@ -1499,23 +1595,23 @@ export const ComparisonDashboard = ({
                             />
                           </a>
                         </div>
-                        <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                        <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
                       </div>
                     )}
 
                     {/* Hero Movie Details - Fixed vertical & horizontal structure across deck pages */}
-                    <div className="flex-1 text-center sm:text-left min-w-0">
+                    <div className="flex-1 text-center sm:text-left min-w-0 w-full">
                       {isTied ? (
-                        <div className="min-h-[168px] flex flex-col justify-between py-1 space-y-2.5">
+                        <div className="sm:min-h-[168px] flex flex-col justify-between py-1 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                             <span className="bg-[#00E054] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                               <Award className="w-3.5 h-3.5 fill-black" />
-                              <span>Tied for Top Agreed</span>
+                              <span>{d.tiedTopAgreedBadge}</span>
                             </span>
                             <span className="text-xs sm:text-sm text-[#9AB0C6] font-medium">
                               {totalTied > 3
-                                ? `(Showing ${startTiedNum}-${endTiedNum} of ${totalTied} Films)`
-                                : `(${totalTied} Films)`}
+                                ? d.showingRangeOfFilms(startTiedNum, endTiedNum, totalTied)
+                                : d.filmsCountParen(totalTied)}
                             </span>
                           </div>
 
@@ -1540,7 +1636,7 @@ export const ComparisonDashboard = ({
                           </div>
 
                           <p className="text-xs text-[#9AB0C6]/80 italic">
-                            Hover over the deck to reveal individual posters.
+                            {d.hoverDeckHint}
                           </p>
                         </div>
                       ) : (
@@ -1548,10 +1644,10 @@ export const ComparisonDashboard = ({
                           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                             <span className="bg-[#00E054] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                               <Award className="w-3.5 h-3.5 fill-black" />
-                              <span>#1 Mutual Favorite</span>
+                              <span>{d.singleTopAgreedBadge}</span>
                             </span>
                             <span className="text-xs sm:text-sm text-[#9AB0C6] font-medium">
-                              (1 Film)
+                              {d.singleFilmParen}
                             </span>
                           </div>
 
@@ -1569,7 +1665,7 @@ export const ComparisonDashboard = ({
                           </div>
 
                           <p className="text-xs text-[#9AB0C6]/80 italic">
-                            Hover over the deck to reveal individual posters.
+                            {d.hoverDeckHint}
                           </p>
                         </div>
                       )}
@@ -1589,24 +1685,24 @@ export const ComparisonDashboard = ({
                       <>
                         {/* Posters: Fixed arrow-spacer + deck slot so text column X never shifts */}
                         {isHotTakesTied ? (
-                          <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
+                          <div className="flex items-center shrink-0 space-x-3 sm:space-x-2">
                             {/* Left Arrow Slot (Always reserved width) */}
                             {totalHotTakesTied > 3 ? (
                               <button
                                 type="button"
                                 onClick={() => setHotTakesDeckPageIndex((prev) => Math.max(0, prev - 1))}
                                 disabled={safeHotTakesPageIndex === 0}
-                                title="Previous films"
+                                title={d.previousFilmsTitle}
                                 className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                               >
                                 <ChevronLeft className="w-4 h-4" />
                               </button>
                             ) : (
-                              <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                              <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
                             )}
 
                             {/* Stacked Cards Deck (Fixed width box so paging never shifts arrows or text) */}
-                            <div className="relative flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0 group/deck">
+                            <div className="relative flex items-center justify-center w-[208px] sm:w-[244px] h-[150px] sm:h-[176px] shrink-0 group/deck">
                               <AnimatePresence mode="wait">
                                 <motion.div
                                   key={safeHotTakesPageIndex}
@@ -1614,16 +1710,16 @@ export const ComparisonDashboard = ({
                                   animate={{ opacity: 1, x: 0 }}
                                   exit={{ opacity: 0, x: -12 }}
                                   transition={{ duration: 0.25 }}
-                                  className={`flex items-center ${currentHotTakesDeck.length > 1 ? "-space-x-16 sm:-space-x-14 pr-4" : ""}`}
+                                  className={`flex items-center ${currentHotTakesDeck.length > 1 ? "-space-x-12 sm:-space-x-14 pr-2 sm:pr-4" : ""}`}
                                 >
                                   {currentHotTakesDeck.map((movie, idx) => {
                                     let baseStyle = currentHotTakesDeck.length === 1 ? "rotate-0 z-10" : "-rotate-6 -translate-y-1 z-10";
                                     let hoverStyle = currentHotTakesDeck.length === 1 ? "" : "group-hover/deck:-translate-x-3 group-hover/deck:-rotate-12";
                                     if (idx === 1) {
-                                      baseStyle = "rotate-6 translate-x-3 z-20";
+                                      baseStyle = "rotate-6 translate-x-2 sm:translate-x-3 z-20";
                                       hoverStyle = "group-hover/deck:translate-x-5 group-hover/deck:rotate-6";
                                     } else if (idx === 2) {
-                                      baseStyle = "rotate-12 translate-x-6 z-30";
+                                      baseStyle = "rotate-12 translate-x-4 sm:translate-x-6 z-30";
                                       hoverStyle = "group-hover/deck:translate-x-12 group-hover/deck:rotate-12";
                                     }
 
@@ -1633,8 +1729,8 @@ export const ComparisonDashboard = ({
                                         href={getLetterboxdUrl(movie)}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        title={`${movie.filmTitle} (${movie.filmYear || ""}) - Open on Letterboxd`}
-                                        className={`w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#14181c] shadow-2xl transition-all duration-300 ease-out cursor-pointer ${baseStyle} ${hoverStyle} hover:!rotate-0 hover:!scale-105 hover:!z-50 hover:border-[#FF8000]`}
+                                        title={d.filmOnLetterboxdWithYear(movie.filmTitle, movie.filmYear)}
+                                        className={`w-[84px] h-[126px] sm:w-28 sm:h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#14181c] shadow-2xl transition-all duration-300 ease-out cursor-pointer ${baseStyle} ${hoverStyle} hover:!rotate-0 hover:!scale-105 hover:!z-50 hover:border-[#FF8000]`}
                                       >
                                         <PosterImage
                                           src={movie.posterUrl}
@@ -1654,24 +1750,24 @@ export const ComparisonDashboard = ({
                                 type="button"
                                 onClick={() => setHotTakesDeckPageIndex((prev) => Math.min(maxHotTakesDeckPage, prev + 1))}
                                 disabled={safeHotTakesPageIndex >= maxHotTakesDeckPage}
-                                title="Next films"
+                                title={d.nextFilmsTitle}
                                 className="w-7 h-7 flex items-center justify-center rounded-full bg-[#2c3440]/80 hover:bg-[#445566] text-white transition-all shadow-md disabled:opacity-30 disabled:pointer-events-none cursor-pointer z-30 shrink-0"
                               >
                                 <ChevronRight className="w-4 h-4" />
                               </button>
                             ) : (
-                              <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                              <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
                             )}
                           </div>
                         ) : (
                           <div className="flex items-center shrink-0 space-x-1 sm:space-x-2">
-                            <div className="w-7 h-7 shrink-0" aria-hidden="true" />
-                            <div className="flex items-center justify-center w-[215px] sm:w-[244px] h-[176px] shrink-0">
+                            <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
+                            <div className="flex items-center justify-center w-[192px] sm:w-[244px] h-[160px] sm:h-[176px] shrink-0">
                               <a
                                 href={getLetterboxdUrl(currentHotTakesDeck[0])}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#FF8000]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
+                                className="w-24 h-36 sm:w-28 sm:h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#FF8000]/60 shadow-2xl relative block hover:scale-105 transition-transform duration-300"
                               >
                                 <PosterImage
                                   src={currentHotTakesDeck[0]?.posterUrl}
@@ -1680,23 +1776,23 @@ export const ComparisonDashboard = ({
                                 />
                               </a>
                             </div>
-                            <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                            <div className="hidden sm:block sm:w-7 sm:h-7 shrink-0" aria-hidden="true" />
                           </div>
                         )}
 
                         {/* Hot Takes Movie Details */}
-                        <div className="flex-1 text-center sm:text-left min-w-0">
+                        <div className="flex-1 text-center sm:text-left min-w-0 w-full">
                           {isHotTakesTied ? (
-                            <div className="min-h-[168px] flex flex-col justify-between py-1 space-y-2.5">
+                            <div className="sm:min-h-[168px] flex flex-col justify-between py-1 space-y-2.5">
                               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                                 <span className="bg-[#FF8000] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                                   <Flame className="w-3.5 h-3.5 fill-black" />
-                                  <span>Tied Hot Takes</span>
+                                  <span>{d.tiedHotTakesBadge}</span>
                                 </span>
                                 <span className="text-xs sm:text-sm text-[#9AB0C6] font-medium">
                                   {totalHotTakesTied > 3
-                                    ? `(Showing ${startHotTakesTiedNum}-${endHotTakesTiedNum} of ${totalHotTakesTied} Films)`
-                                    : `(${totalHotTakesTied} Films)`}
+                                    ? d.showingRangeOfFilms(startHotTakesTiedNum, endHotTakesTiedNum, totalHotTakesTied)
+                                    : d.filmsCountParen(totalHotTakesTied)}
                                 </span>
                               </div>
 
@@ -1721,7 +1817,7 @@ export const ComparisonDashboard = ({
                               </div>
 
                               <p className="text-xs text-[#9AB0C6]/80 italic">
-                                Hover over the deck to reveal individual posters.
+                                {d.hoverDeckHint}
                               </p>
                             </div>
                           ) : (
@@ -1729,10 +1825,10 @@ export const ComparisonDashboard = ({
                               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                                 <span className="bg-[#FF8000] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                                   <Flame className="w-3.5 h-3.5 fill-black" />
-                                  <span>Hot Take</span>
+                                  <span>{d.singleHotTakeBadge}</span>
                                 </span>
                                 <span className="text-xs sm:text-sm text-[#9AB0C6] font-medium">
-                                  (1 Film)
+                                  {d.singleFilmParen}
                                 </span>
                               </div>
 
@@ -1750,7 +1846,7 @@ export const ComparisonDashboard = ({
                               </div>
 
                               <p className="text-xs text-[#9AB0C6]/80 italic">
-                                Hover over the deck to reveal individual posters.
+                                {d.hoverDeckHint}
                               </p>
                             </div>
                           )}
@@ -1765,14 +1861,14 @@ export const ComparisonDashboard = ({
                         <div className="space-y-2">
                           <div className="flex items-center justify-center sm:justify-start space-x-2">
                             <span className="bg-[#FF8000] text-black text-[10px] font-black tracking-widest uppercase px-2.5 py-0.5 rounded-full">
-                              NO POLARIZING TAKES
+                              {d.noHotTakesBadge}
                             </span>
                           </div>
                           <h3 className="text-xl sm:text-2xl font-bold text-white">
-                            Total Cinematic Harmony
+                            {d.noHotTakesTitle}
                           </h3>
                           <p className="text-xs sm:text-sm text-[#9AB0C6]">
-                            {result.user1.displayName} and {result.user2.displayName} rated their shared films with consistent scores. No major disagreements found!
+                            {d.noHotTakesDesc(result.user1.displayName, result.user2.displayName)}
                           </p>
                         </div>
                       </div>
@@ -1786,12 +1882,12 @@ export const ComparisonDashboard = ({
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: -16 }}
                     transition={{ duration: 0.28, ease: "easeInOut" }}
-                    className="w-full flex flex-col sm:flex-row items-center justify-between space-y-4 sm:space-y-0 sm:space-x-6"
+                    className="w-full flex flex-row flex-wrap sm:flex-nowrap items-center justify-center sm:justify-between gap-x-6 gap-y-3 sm:gap-y-0 sm:space-x-6"
                   >
                     {isLoadingWatchlist && !currentRouletteMovie ? (
                       <div className="w-full py-8 flex flex-col items-center justify-center space-y-2">
                         <RefreshCw className="w-6 h-6 text-[#40BCF4] animate-spin" />
-                        <p className="text-xs text-[#9AB0C6]">Loading Watchlist from Letterboxd...</p>
+                        <p className="text-xs text-[#9AB0C6]">{d.loadingWatchlist}</p>
                       </div>
                     ) : currentRouletteMovie ? (
                       <>
@@ -1808,7 +1904,7 @@ export const ComparisonDashboard = ({
                         </div>
 
                         {/* Sol: Film Afişi veya Başlangıç Hazır Kartı */}
-                        <div className="relative shrink-0">
+                        <div className="relative shrink-0 order-1">
                           <AnimatePresence mode="wait">
                             {hasFired ? (
                               <motion.a
@@ -1816,12 +1912,15 @@ export const ComparisonDashboard = ({
                                 href={currentRouletteMovie.letterboxdUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                title={`${currentRouletteMovie.filmTitle} (${currentRouletteMovie.filmYear || ""}) - Open on Letterboxd`}
+                                title={d.filmOnLetterboxdWithYear(
+                                  currentRouletteMovie.filmTitle,
+                                  currentRouletteMovie.filmYear
+                                )}
                                 initial={{ opacity: 0, scale: 0.94, y: 4 }}
                                 animate={{ opacity: 1, scale: 1, y: 0 }}
                                 exit={{ opacity: 0, scale: 0.94, y: -4 }}
                                 transition={{ duration: 0.22 }}
-                                className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#40BCF4] shadow-[0_0_25px_rgba(64,188,244,0.35)] relative block hover:scale-105 transition-transform duration-300 cursor-pointer group/poster"
+                                className="w-24 h-36 sm:w-28 sm:h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-[#40BCF4] shadow-[0_0_25px_rgba(64,188,244,0.35)] relative block hover:scale-105 transition-transform duration-300 cursor-pointer group/poster"
                               >
                                 <PosterImage
                                   src={currentRouletteMovie.posterUrl}
@@ -1839,16 +1938,16 @@ export const ComparisonDashboard = ({
                                 animate={{ opacity: 1, scale: 1 }}
                                 exit={{ opacity: 0, scale: 0.94 }}
                                 transition={{ duration: 0.22 }}
-                                className="w-28 h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-dashed border-[#40BCF4]/60 shadow-[0_0_20px_rgba(64,188,244,0.2)] flex flex-col items-center justify-center p-2.5 text-center relative select-none"
+                                className="w-24 h-36 sm:w-28 sm:h-40 shrink-0 rounded-xl overflow-hidden bg-[#14181C] border-2 border-dashed border-[#40BCF4]/60 shadow-[0_0_20px_rgba(64,188,244,0.2)] flex flex-col items-center justify-center p-2.5 text-center relative select-none"
                               >
-                                <div className="w-11 h-11 rounded-full bg-[#40BCF4]/10 border border-[#40BCF4]/40 flex items-center justify-center mb-1.5 shadow-[0_0_12px_rgba(64,188,244,0.25)]">
-                                  <Crosshair className="w-6 h-6 text-[#40BCF4] animate-pulse" />
+                                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#40BCF4]/10 border border-[#40BCF4]/40 flex items-center justify-center mb-1.5 shadow-[0_0_12px_rgba(64,188,244,0.25)]">
+                                  <Crosshair className="w-5 h-5 sm:w-6 sm:h-6 text-[#40BCF4] animate-pulse" />
                                 </div>
                                 <span className="text-[10px] font-black text-white uppercase tracking-wider">
-                                  6 ROUNDS
+                                  {d.rouletteRoundsCount}
                                 </span>
                                 <span className="text-[8.5px] text-[#40BCF4] font-bold tracking-widest mt-0.5 uppercase">
-                                  LOADED
+                                  {d.rouletteRoundsLoaded}
                                 </span>
                                 <div className="absolute top-1.5 left-1.5 bg-[#14181C]/90 border border-[#40BCF4]/50 px-1.5 py-0.5 rounded text-[8px] font-black text-[#40BCF4]">
                                   #1-6
@@ -1859,15 +1958,17 @@ export const ComparisonDashboard = ({
                         </div>
 
                         {/* Orta: Film Bilgileri ve Öneri Nedeni veya Başlangıç Yönergesi */}
-                        <div className="flex-1 text-center sm:text-left space-y-2.5 min-w-0">
+                        <div className="order-3 sm:order-2 w-full sm:w-auto sm:flex-1 text-center sm:text-left space-y-2 sm:space-y-2.5 min-w-0">
                           {/* Üst Rozet & Sadece Kurşun Sayacı */}
                           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                             <span className="bg-[#40BCF4] text-black text-[10px] sm:text-xs font-black tracking-widest uppercase px-3 py-1 rounded-full flex items-center space-x-1.5 shadow-sm shrink-0">
                               <Crosshair className="w-3.5 h-3.5 fill-black" />
-                              <span>Watchlist Roulette</span>
+                              <span>{d.rouletteBadge}</span>
                             </span>
                             <span className="text-xs sm:text-sm text-[#9AB0C6] font-medium">
-                              ({bulletsRemaining > 0 ? `${bulletsRemaining} ${bulletsRemaining === 1 ? "bullet" : "bullets"} left` : "All 6 bullets spent"})
+                              {bulletsRemaining > 0
+                                ? d.bulletsLeftParen(bulletsRemaining)
+                                : d.allBulletsSpentParen}
                             </span>
                           </div>
 
@@ -1900,14 +2001,14 @@ export const ComparisonDashboard = ({
                                   <div className="inline-flex items-center space-x-2 bg-[#14181C] border border-[#00E054]/50 px-3 py-1.5 rounded-lg text-xs shadow-[0_0_15px_rgba(0,224,84,0.15)]">
                                     <div className="flex -space-x-1.5 shrink-0">
                                       {result.user1.avatarUrl && (
-                                        <img
+                                        <AvatarImage
                                           src={result.user1.avatarUrl}
                                           alt={result.user1.displayName}
                                           className="w-4 h-4 rounded-full object-cover border border-[#00E054]"
                                         />
                                       )}
                                       {result.user2.avatarUrl && (
-                                        <img
+                                        <AvatarImage
                                           src={result.user2.avatarUrl}
                                           alt={result.user2.displayName}
                                           className="w-4 h-4 rounded-full object-cover border border-[#00E054]"
@@ -1915,28 +2016,28 @@ export const ComparisonDashboard = ({
                                       )}
                                     </div>
                                     <span className="text-white font-bold">
-                                      In Both of Your Watchlists{" "}
-                                      <span className="text-[#00E054] font-normal">(Mutual)</span>
+                                      {d.inBothWatchlists}{" "}
+                                      <span className="text-[#00E054] font-normal">{d.mutualTag}</span>
                                     </span>
                                   </div>
                                 ) : (
                                   <div className="inline-flex items-center space-x-2 bg-[#14181C] border border-[#2C3440] px-3 py-1.5 rounded-lg text-xs">
                                     {currentRouletteMovie.fromUserAvatar && (
-                                      <img
+                                      <AvatarImage
                                         src={currentRouletteMovie.fromUserAvatar}
-                                        alt={currentRouletteMovie.fromUser}
+                                        alt={currentRouletteMovie.fromUser || "User"}
                                         className="w-4 h-4 rounded-full object-cover shrink-0"
                                       />
                                     )}
                                     <span className="text-[#9AB0C6]">
-                                      From{" "}
+                                      {d.fromWatchlistPrefix}{" "}
                                       <a
                                         href={`https://letterboxd.com/${currentRouletteMovie.fromUser}/watchlist/`}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="text-white font-bold hover:text-[#40BCF4] transition-colors underline decoration-[#40BCF4]/40"
                                       >
-                                        {currentRouletteMovie.fromUser}&apos;s Watchlist
+                                        {d.userWatchlistLink(currentRouletteMovie.fromUser || "")}
                                       </a>
                                     </span>
                                   </div>
@@ -1952,7 +2053,7 @@ export const ComparisonDashboard = ({
                                 className="space-y-1"
                               >
                                 <div className="text-xl sm:text-2xl font-bold text-white leading-tight">
-                                  Watchlist Roulette is Ready
+                                  {d.rouletteReadyTitle}
                                 </div>
                               </motion.div>
                             )}
@@ -1960,13 +2061,13 @@ export const ComparisonDashboard = ({
 
                           <p className="text-xs text-[#9AB0C6]/80 italic">
                             {bulletsRemaining > 0
-                              ? "Click the cylinder on the right to fire — one bullet disappears with each shot."
-                              : "All 6 bullets spent! Cylinder empty."}
+                              ? d.rouletteFireHint
+                              : d.rouletteEmptyHint}
                           </p>
                         </div>
 
                         {/* Sağ: Sade Tasarımlı Altıpatlar Şarjörü (Ateş Efekti & Geri Tepme) */}
-                        <div className="flex flex-col items-center justify-center shrink-0 space-y-1.5 ml-0 sm:ml-2 relative">
+                        <div className="order-2 sm:order-3 flex flex-col items-center justify-center shrink-0 space-y-1.5 ml-0 sm:ml-2 relative">
                           {/* Tetik / Ateş Patlaması Efekti (Mavi Işık / Electric Blue Flash) */}
                           <div className="relative flex items-center justify-center">
                             <div className={`w-1.5 h-1.5 rounded-full transition-all ${
@@ -2038,8 +2139,8 @@ export const ComparisonDashboard = ({
                             transition={{ duration: 0.32, ease: "easeOut" }}
                             whileHover={bulletsRemaining > 0 ? { scale: 1.06 } : undefined}
                             whileTap={bulletsRemaining > 0 ? { scale: 0.94 } : undefined}
-                            title={bulletsRemaining > 0 ? "Click to fire & spin" : "All 6 bullets spent"}
-                            aria-label="Fire and spin revolver cylinder"
+                            title={bulletsRemaining > 0 ? d.rouletteButtonActiveTitle : d.rouletteButtonEmptyTitle}
+                            aria-label={d.rouletteButtonAria}
                             className={`relative p-1 rounded-full bg-[#14181C] border shadow-[0_4px_16px_rgba(0,0,0,0.6)] transition-all focus:outline-none ${
                               bulletsRemaining === 0
                                 ? "border-[#2C3440] opacity-50 cursor-default"
@@ -2121,10 +2222,10 @@ export const ComparisonDashboard = ({
                         </div>
                         <div className="space-y-2">
                           <span className="bg-[#40BCF4] text-black text-[10px] font-black tracking-widest uppercase px-2.5 py-0.5 rounded-full">
-                            WATCHLIST ROULETTE
+                            {d.rouletteBadgeUpper}
                           </span>
                           <h3 className="text-xl sm:text-2xl font-bold text-white">
-                            No recommendations found
+                            {d.noRecommendationsFound}
                           </h3>
                         </div>
                       </div>
@@ -2134,12 +2235,20 @@ export const ComparisonDashboard = ({
               </AnimatePresence>
             </div>
 
-            {/* Pagination Dots (● ● ●) */}
+            {/* Pagination Dots (● ● ●) + mobile mini arrows */}
             <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 flex items-center space-x-2">
               <button
                 type="button"
+                onClick={() => setSpotlightSlide((prev) => (prev === 0 ? 2 : ((prev - 1) as 0 | 1 | 2)))}
+                aria-label={d.previousSlide}
+                className="sm:hidden p-1 text-[#9AB0C6] active:text-white cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => setSpotlightSlide(0)}
-                aria-label="Slide 1: Top Agreed"
+                aria-label={d.spotlightDot1Aria}
                 className={`h-1.5 transition-all rounded-full cursor-pointer ${
                   spotlightSlide === 0
                     ? "w-6 bg-[#00E054] shadow-[0_0_8px_#00E054]"
@@ -2149,7 +2258,7 @@ export const ComparisonDashboard = ({
               <button
                 type="button"
                 onClick={() => setSpotlightSlide(1)}
-                aria-label="Slide 2: Hot Takes"
+                aria-label={d.spotlightDot2Aria}
                 className={`h-1.5 transition-all rounded-full cursor-pointer ${
                   spotlightSlide === 1
                     ? "w-6 bg-[#FF8000] shadow-[0_0_8px_#FF8000]"
@@ -2159,13 +2268,21 @@ export const ComparisonDashboard = ({
               <button
                 type="button"
                 onClick={() => setSpotlightSlide(2)}
-                aria-label="Slide 3: Watchlist Roulette"
+                aria-label={d.spotlightDot3Aria}
                 className={`h-1.5 transition-all rounded-full cursor-pointer ${
                   spotlightSlide === 2
                     ? "w-6 bg-[#40BCF4] shadow-[0_0_8px_#40BCF4]"
                     : "w-1.5 bg-[#9AB0C6]/40 hover:bg-[#9AB0C6]"
                 }`}
               />
+              <button
+                type="button"
+                onClick={() => setSpotlightSlide((prev) => (prev === 2 ? 0 : ((prev + 1) as 0 | 1 | 2)))}
+                aria-label={d.nextSlide}
+                className="sm:hidden p-1 text-[#9AB0C6] active:text-white cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         ) : (
@@ -2184,16 +2301,16 @@ export const ComparisonDashboard = ({
               <div className="flex-1 space-y-2">
                 <div className="flex items-center justify-center sm:justify-start space-x-2">
                   <span className="bg-[#FF8000] text-black text-[10px] font-black tracking-widest uppercase px-2.5 py-0.5 rounded-full">
-                    ☯️ PARALLEL UNIVERSES — NO SHARED FILMS
+                    {d.parallelBannerBadge}
                   </span>
                 </div>
 
                 <h3 className="text-xl sm:text-2xl font-black text-white">
-                  Recommended Watchlist From Each Other&apos;s Profiles
+                  {d.parallelBannerTitle}
                 </h3>
 
                 <p className="text-xs sm:text-sm text-[#9AB0C6] max-w-xl">
-                  No shared films found. Below are top-rated recommendations from <span className="text-[#00E054] font-semibold">{result.user1.displayName}</span> and <span className="text-[#40BCF4] font-semibold">{result.user2.displayName}</span>&apos;s profiles.
+                  {d.parallelBannerBeforeU1} <span className="text-[#00E054] font-semibold">{result.user1.displayName}</span> {d.parallelBannerBetweenUsers} <span className="text-[#40BCF4] font-semibold">{result.user2.displayName}</span>{d.parallelBannerAfterU2}
                 </p>
               </div>
             </div>
@@ -2201,44 +2318,56 @@ export const ComparisonDashboard = ({
         )}
 
         {/* Filter Tabs & Search / Sort Controls Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-[#2C3440] pb-3 gap-3">
-          {/* Left: Original 3 Rounded-lg Tabs */}
-          <div className="flex items-center space-x-2 overflow-x-auto py-1 shrink-0">
-            <button
-              onClick={() => setActiveTab("all")}
-              className={`flex items-center space-x-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all cursor-pointer ${
-                activeTab === "all"
-                  ? "bg-[#2C3440] text-white"
-                  : "text-[#9AB0C6] hover:text-white hover:bg-[#1B2228]"
-              }`}
-            >
-              <Film className="w-4 h-4" />
-              <span>All Shared ({result.sharedMovies.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("favorites")}
-              className={`flex items-center space-x-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all cursor-pointer ${
-                activeTab === "favorites"
-                  ? "bg-[#2C3440] text-[#00E054]"
-                  : "text-[#9AB0C6] hover:text-white hover:bg-[#1B2228]"
-              }`}
-            >
-              <Award className="w-4 h-4" />
-              <span>Mutual Favorites ({favoritesFiltered.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("hottakes")}
-              className={`flex items-center space-x-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all cursor-pointer ${
-                activeTab === "hottakes"
-                  ? "bg-[#2C3440] text-[#FF8000]"
-                  : "text-[#9AB0C6] hover:text-white hover:bg-[#1B2228]"
-              }`}
-            >
-              <Flame className="w-4 h-4" />
-              <span>Hot Takes ({hotTakesFiltered.length})</span>
-            </button>
+        <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-[#2C3440] pb-3 gap-2.5 sm:gap-3">
+          {/* Left: 3 Tabs (tam sığan kompakt mobil dizilim) */}
+          <div className="flex items-center justify-between sm:justify-start gap-1 sm:gap-2 w-full md:w-auto overflow-x-auto no-scrollbar py-1 shrink-0">
+            {[
+              {
+                id: "all" as const,
+                icon: Film,
+                label: d.tabAllShared(result.sharedMovies.length),
+                activeTextClass: "text-white",
+              },
+              {
+                id: "favorites" as const,
+                icon: Award,
+                label: d.tabMutualFavorites(favoritesFiltered.length),
+                activeTextClass: "text-[#00E054]",
+              },
+              {
+                id: "hottakes" as const,
+                icon: Flame,
+                label: d.tabHotTakes(hotTakesFiltered.length),
+                activeTextClass: "text-[#FF8000]",
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative flex items-center justify-center px-2.5 py-2 sm:px-4 sm:py-2 text-[11px] min-[420px]:text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? tab.activeTextClass
+                      : "text-[#9AB0C6] hover:text-white hover:bg-[#1B2228]"
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="dashboard-filter-tab"
+                      transition={{ type: "spring", stiffness: 450, damping: 32 }}
+                      className="absolute inset-0 rounded-lg bg-[#2C3440]"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center justify-center space-x-1 sm:space-x-2">
+                    <Icon className="hidden min-[420px]:block w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                    <span>{tab.label}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {/* Right Controls: Sort Dropdown (Available on all tabs) */}
@@ -2250,7 +2379,7 @@ export const ComparisonDashboard = ({
                 onClick={() => setIsSortOpen(!isSortOpen)}
                 className="flex items-center space-x-1.5 text-xs font-semibold text-[#9AB0C6] hover:text-white transition-colors cursor-pointer px-3 py-1.5 rounded-lg bg-[#1B2228] border border-[#2C3440] hover:border-[#384454] shadow-sm"
               >
-                <span className="text-[#9AB0C6] font-normal uppercase tracking-wider text-[11px]">Sort:</span>
+                <span className="text-[#9AB0C6] font-normal uppercase tracking-wider text-[11px]">{d.sortPrefix}</span>
                 <span className="text-white font-bold">
                   {currentSortConfig.displayTitle}
                 </span>
@@ -2263,7 +2392,7 @@ export const ComparisonDashboard = ({
                     className="fixed inset-0 z-40"
                     onClick={() => setIsSortOpen(false)}
                   />
-                  <div className="absolute right-0 top-full mt-2 z-50 bg-[#1F2730] border border-[#384454] rounded-xl shadow-2xl py-2 w-64 text-xs text-white max-h-96 overflow-y-auto">
+                  <div className="absolute right-0 top-full mt-2 z-50 bg-[#1F2730] border border-[#384454] rounded-xl shadow-2xl py-2 w-60 sm:w-64 max-w-[calc(100vw-2rem)] text-xs text-white max-h-[70dvh] sm:max-h-96 overflow-y-auto">
                     {sortGroups.map((group, gIdx) => (
                       <div key={gIdx} className="mb-2 last:mb-0">
                         <div className="px-4 py-1 text-[11px] font-bold text-[#9AB0C6] tracking-wider uppercase border-b border-[#2C3440]/60 mb-1">
@@ -2302,97 +2431,106 @@ export const ComparisonDashboard = ({
         </div>
 
         {/* Film Cards Grid */}
-        <motion.div layout className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <AnimatePresence mode="popLayout">
-            {displayedMovies.map((movie) => {
-              const letterboxdLink = getLetterboxdUrl(movie);
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6, transition: { duration: 0.1 } }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            className="grid grid-cols-1 md:grid-cols-2 gap-4"
+          >
+            <AnimatePresence mode="popLayout">
+              {displayedMovies.map((movie) => {
+                const letterboxdLink = getLetterboxdUrl(movie);
 
-              return (
-                <motion.a
-                  key={movie.slug || movie.filmTitle}
-                  layout
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  transition={{ duration: 0.2 }}
-                  href={letterboxdLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={`${movie.filmTitle} on Letterboxd`}
-                  className="bg-[#1B2228] border border-[#2C3440] rounded-xl p-4 flex space-x-4 hover:border-[#00E054]/60 hover:bg-[#242C34]/90 transition-all duration-200 group cursor-pointer shadow-md"
-                >
-                  {/* Poster Image */}
-                  <div className="w-20 h-28 shrink-0 rounded-lg overflow-hidden bg-[#242C34] border border-[#2C3440] shadow-md relative">
-                    <PosterImage
-                      src={movie.posterUrl}
-                      alt={movie.filmTitle}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  </div>
+                return (
+                  <motion.a
+                    key={movie.slug || movie.filmTitle}
+                    layout
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    transition={{ duration: 0.2 }}
+                    href={letterboxdLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={d.filmOnLetterboxd(movie.filmTitle)}
+                    className="bg-[#1B2228] border border-[#2C3440] rounded-xl p-3 sm:p-4 flex space-x-3 sm:space-x-4 hover:border-[#00E054]/60 hover:bg-[#242C34]/90 transition-all duration-200 group cursor-pointer shadow-md"
+                  >
+                    {/* Poster Image */}
+                    <div className="w-16 h-24 sm:w-20 sm:h-28 shrink-0 rounded-lg overflow-hidden bg-[#242C34] border border-[#2C3440] shadow-md relative">
+                      <PosterImage
+                        src={movie.posterUrl}
+                        alt={movie.filmTitle}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </div>
 
-                  {/* Movie Info & Side-by-side Star Ratings */}
-                  <div className="flex-1 flex flex-col justify-between min-w-0">
-                    <div>
-                      {movie.isRecommendation && (
-                        <div className="mb-1">
-                          {movie.user1Rating !== null ? (
-                            <span className="bg-[#00E054]/15 border border-[#00E054]/30 text-[#00E054] text-[9px] font-bold px-2 py-0.5 rounded-full inline-block truncate max-w-[160px]" title={result.user1.displayName}>
-                              {result.user1.displayName}'s Favorite
-                            </span>
-                          ) : (
-                            <span className="bg-[#40BCF4]/15 border border-[#40BCF4]/30 text-[#40BCF4] text-[9px] font-bold px-2 py-0.5 rounded-full inline-block truncate max-w-[160px]" title={result.user2.displayName}>
-                              {result.user2.displayName}'s Favorite
-                            </span>
-                          )}
+                    {/* Movie Info & Side-by-side Star Ratings */}
+                    <div className="flex-1 flex flex-col justify-between min-w-0">
+                      <div>
+                        {movie.isRecommendation && (
+                          <div className="mb-1">
+                            {movie.user1Rating !== null ? (
+                              <span className="bg-[#00E054]/15 border border-[#00E054]/30 text-[#00E054] text-[9px] font-bold px-2 py-0.5 rounded-full inline-block truncate max-w-[160px]" title={result.user1.displayName}>
+                                {d.userFavoriteBadge(result.user1.displayName)}
+                              </span>
+                            ) : (
+                              <span className="bg-[#40BCF4]/15 border border-[#40BCF4]/30 text-[#40BCF4] text-[9px] font-bold px-2 py-0.5 rounded-full inline-block truncate max-w-[160px]" title={result.user2.displayName}>
+                                {d.userFavoriteBadge(result.user2.displayName)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="flex items-start justify-between">
+                          <h3 className="font-bold text-white text-base leading-snug group-hover:text-[#00E054] transition-colors line-clamp-2 break-words">
+                            <span>{movie.filmTitle}</span>
+                            <ExternalLink className="w-3.5 h-3.5 text-[#9AB0C6] group-hover:text-[#00E054] opacity-0 group-hover:opacity-100 transition-opacity inline-block ml-1 shrink-0 -translate-y-0.5" />
+                          </h3>
                         </div>
-                      )}
-                      <div className="flex items-start justify-between">
-                        <h3 className="font-bold text-white text-base leading-snug group-hover:text-[#00E054] transition-colors line-clamp-2 break-words">
-                          <span>{movie.filmTitle}</span>
-                          <ExternalLink className="w-3.5 h-3.5 text-[#9AB0C6] group-hover:text-[#00E054] opacity-0 group-hover:opacity-100 transition-opacity inline-block ml-1 shrink-0 -translate-y-0.5" />
-                        </h3>
+                        {(() => {
+                          const subtitle = getMovieYearAndDirector(movie);
+                          return subtitle ? (
+                            <span
+                              className="text-xs text-[#9AB0C6] font-normal truncate block max-w-full"
+                              title={subtitle}
+                            >
+                              {subtitle}
+                            </span>
+                          ) : null;
+                        })()}
                       </div>
-                      {(() => {
-                        const subtitle = getMovieYearAndDirector(movie);
-                        return subtitle ? (
-                          <span
-                            className="text-xs text-[#9AB0C6] font-normal truncate block max-w-full"
-                            title={subtitle}
-                          >
-                            {subtitle}
+
+                      {/* Rating Comparison */}
+                      <div className="bg-[#242C34]/80 rounded-lg p-2 sm:p-2.5 border border-[#2C3440] grid grid-cols-2 gap-1.5 sm:gap-2 mt-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <span className="text-[10.5px] sm:text-[11px] text-white block font-bold truncate max-w-[120px]" title={result.user1.displayName}>
+                            {result.user1.displayName}
                           </span>
-                        ) : null;
-                      })()}
-                    </div>
+                          <span className="text-[9px] text-[#9AB0C6] block font-medium truncate max-w-[120px] mb-0.5">
+                            @{result.user1.username}
+                          </span>
+                          <LetterboxdStars rating={movie.user1Rating} color="#00E054" size="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" showScoreText />
+                        </div>
 
-                    {/* Rating Comparison */}
-                    <div className="bg-[#242C34]/80 rounded-lg p-2.5 border border-[#2C3440] grid grid-cols-2 gap-2 mt-2">
-                      <div className="space-y-0.5 min-w-0">
-                        <span className="text-[11px] text-white block font-bold truncate max-w-[120px]" title={result.user1.displayName}>
-                          {result.user1.displayName}
-                        </span>
-                        <span className="text-[9px] text-[#9AB0C6] block font-medium truncate max-w-[120px] mb-0.5">
-                          @{result.user1.username}
-                        </span>
-                        <LetterboxdStars rating={movie.user1Rating} color="#00E054" size="w-3.5 h-3.5" showScoreText />
-                      </div>
-
-                      <div className="space-y-0.5 border-l border-[#2C3440] pl-2.5 min-w-0">
-                        <span className="text-[11px] text-white block font-bold truncate max-w-[120px]" title={result.user2.displayName}>
-                          {result.user2.displayName}
-                        </span>
-                        <span className="text-[9px] text-[#9AB0C6] block font-medium truncate max-w-[120px] mb-0.5">
-                          @{result.user2.username}
-                        </span>
-                        <LetterboxdStars rating={movie.user2Rating} color="#FF8000" size="w-3.5 h-3.5" showScoreText />
+                        <div className="space-y-0.5 border-l border-[#2C3440] pl-2 sm:pl-2.5 min-w-0">
+                          <span className="text-[10.5px] sm:text-[11px] text-white block font-bold truncate max-w-[120px]" title={result.user2.displayName}>
+                            {result.user2.displayName}
+                          </span>
+                          <span className="text-[9px] text-[#9AB0C6] block font-medium truncate max-w-[120px] mb-0.5">
+                            @{result.user2.username}
+                          </span>
+                          <LetterboxdStars rating={movie.user2Rating} color="#FF8000" size="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" showScoreText />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </motion.a>
-              );
-            })}
-          </AnimatePresence>
-        </motion.div>
+                  </motion.a>
+                );
+              })}
+            </AnimatePresence>
+          </motion.div>
+        </AnimatePresence>
 
         {/* Load More Pagination Optimization */}
         {hasMore && (
@@ -2405,7 +2543,7 @@ export const ComparisonDashboard = ({
               }}
               className="bg-[#1B2228] hover:bg-[#242C34] text-[#9AB0C6] hover:text-white font-semibold text-xs px-6 py-2.5 rounded-lg border border-[#2C3440] hover:border-[#00E054]/50 transition-all shadow-md cursor-pointer flex items-center space-x-2"
             >
-              <span>Show More Films ({filteredMovies.length - visibleCount} remaining)</span>
+              <span>{d.showMoreFilms(filteredMovies.length - visibleCount)}</span>
             </button>
           </div>
         )}
@@ -2413,8 +2551,8 @@ export const ComparisonDashboard = ({
         {filteredMovies.length === 0 && (
           <div className="bg-[#1B2228] border border-[#2C3440] rounded-xl p-8 text-center text-[#9AB0C6]">
             <Film className="w-8 h-8 text-[#9AB0C6]/50 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-white">No films found</p>
-            <p className="text-xs text-[#9AB0C6] mt-1">Try changing your search or sort criteria.</p>
+            <p className="text-sm font-semibold text-white">{d.noFilmsFound}</p>
+            <p className="text-xs text-[#9AB0C6] mt-1">{d.noFilmsFoundHint}</p>
           </div>
         )}
       </div>
@@ -2428,14 +2566,25 @@ export const ComparisonDashboard = ({
             exit={{ opacity: 0, scale: 0.7, y: 16 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
             onClick={handleScrollToTop}
-            aria-label="Scroll to top"
-            title="Scroll to top"
-            className="fixed bottom-6 right-6 sm:bottom-8 sm:right-8 z-50 p-3 sm:p-3.5 rounded-full bg-[#1B2228]/95 hover:bg-[#00E054] text-[#9AB0C6] hover:text-black border border-[#2C3440] hover:border-[#00E054] backdrop-blur-md shadow-2xl transition-all duration-200 cursor-pointer group hover:scale-110 active:scale-95 hover:shadow-[0_0_20px_rgba(0,224,84,0.4)]"
+            aria-label={d.scrollToTop}
+            title={d.scrollToTop}
+            className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 sm:bottom-8 sm:right-8 z-50 p-3 sm:p-3.5 rounded-full bg-[#1B2228]/95 hover:bg-[#00E054] text-[#9AB0C6] hover:text-black border border-[#2C3440] hover:border-[#00E054] backdrop-blur-md shadow-2xl transition-all duration-200 cursor-pointer group hover:scale-110 active:scale-95 hover:shadow-[0_0_20px_rgba(0,224,84,0.4)]"
           >
             <ArrowUp className="w-5 h-5 transition-transform duration-200 group-hover:-translate-y-0.5 stroke-[2.5]" />
           </motion.button>
         )}
       </AnimatePresence>
+
+      <ShareMatchModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        result={result}
+        topAgreedMovies={tiedCandidates}
+        topAgreedRating={maxAvg}
+        isTopAgreedTied={isTied}
+        favoritesCount={favoritesFiltered.length}
+        hotTakesCount={hotTakesFiltered.length}
+      />
     </div>
   );
 };

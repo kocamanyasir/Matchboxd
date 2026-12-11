@@ -61,4 +61,15 @@ export function normalizeTitle(title: string): string {
     .trim();
 }
 
+export function upgradeLetterboxdAvatarUrl(rawUrl?: string): string {
+  if (!rawUrl) return "";
+  const url = rawUrl.trim();
+  if (!url) return "";
+  if (url.includes("ltrbxd.com/resized/avatar/")) {
+    return url.replace(/-\d+-\d+-\d+-\d+-crop\./, "-0-1000-0-1000-crop.");
+  }
+  return url;
+}
+
+
 

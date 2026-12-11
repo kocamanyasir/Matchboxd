@@ -4,41 +4,8 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { extractCleanUsername } from "@/lib/username-utils";
-
-const LOADING_QUOTES = [
-  "Rewatching the opening scene...",
-  "Comparing 5-star masterpieces...",
-  "Checking who gave half a star to The Godfather...",
-  "Consulting the Criterion closet...",
-  "Hunting down the mutual hot takes...",
-  "Arguing about Denis Villeneuve in the background...",
-  "Checking if anyone logged Barbie and Oppenheimer on the same day...",
-  "Checking who logged 100 films this month without sleeping...",
-  "Searching for that one film you both rated 5 stars while crying...",
-  "Analyzing why you rate everything either 5 stars or 1 star...",
-  "Scanning for that one person whose Top 4 changes every 3 business days...",
-  "Checking if 'Drive' or 'Blade Runner 2049' is currently your entire personality...",
-  "Determining who actually understood the ending of Mulholland Drive...",
-  "Ignoring the 1,400 unwatched movies sitting in both your watchlists...",
-  "Checking who rated a movie half a star because the main character annoyed them...",
-  "Arguing whether animation is cinema (spoiler: it is)...",
-  "Comparing notes on which Gaspar Noé movie gave you a headache...",
-  "Calculating the emotional damage caused by the box in 'Se7en'...",
-  "Determining who was hurt more by the ending of 'La La Land'...",
-  "Checking if anyone based their morning routine on Patrick Bateman...",
-  "Counting how many feet close-ups you had to endure for Tarantino...",
-  "Checking if you understood the timeline in 'Tenet' or just nodded along to the bass...",
-  "Debating if 'No Country for Old Men' counts as a comedy because of Javier Bardem's haircut...",
-  "Measuring collective emotional paralysis caused by Florence Pugh in 'Midsommar'...",
-  "Checking who rewatches 'Gone Girl' when they are feeling slightly inconvenienced...",
-  "Checking who wore a scorpion satin jacket unironically...",
-  "Measuring heart rate during Jake Gyllenhaal's monologue in 'Nightcrawler'...",
-  "Waiting for Stan Lee to walk across the screen...",
-  "Looking for the red balloon in 'The Shining' hallway...",
-  "Wiping blood off the steering wheel with a Pulp Fiction soundtrack playing...",
-  "Checking if there was actually room for Jack on that floating door in 'Titanic'...",
-  "Stepping onto the rooftop in 'The Matrix' to dodge a few bullets...",
-];
+import { HERO_TRANSLATIONS, translateHeroError } from "@/lib/i18n";
+import { useLanguage } from "./LanguageProvider";
 
 interface MatchboxdHeroProps {
   onStartMatch: (user1: string, user2: string) => void;
@@ -64,6 +31,8 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
   const [username2, setUsername2] = useState(initialUser2 || "ssudergull");
   const [status2, setStatus2] = useState<ValidationStatus>("valid");
   const [error2, setError2] = useState<string | null>(null);
+  const { language, setLanguage } = useLanguage();
+  const t = HERO_TRANSLATIONS[language];
 
   useEffect(() => {
     if (initialUser1) setUsername1(initialUser1);
@@ -73,26 +42,33 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
   const timer1Ref = useRef<NodeJS.Timeout | null>(null);
   const timer2Ref = useRef<NodeJS.Timeout | null>(null);
 
-  const [loadingQuote, setLoadingQuote] = useState("Analyzing profiles & matching films...");
+  const [quoteIndex, setQuoteIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (!isLoading) {
-      setLoadingQuote("Analyzing profiles & matching films...");
+      setQuoteIndex(null);
       return;
     }
 
-    setLoadingQuote("Analyzing profiles & matching films...");
+    setQuoteIndex(null);
+    const totalQuotes = HERO_TRANSLATIONS.en.loadingQuotes.length;
 
     const interval = setInterval(() => {
-      setLoadingQuote((prev) => {
-        const remaining = LOADING_QUOTES.filter((q) => q !== prev);
-        const nextIndex = Math.floor(Math.random() * remaining.length);
-        return remaining[nextIndex];
+      setQuoteIndex((prev) => {
+        if (totalQuotes <= 1) return 0;
+        let nextIndex = Math.floor(Math.random() * totalQuotes);
+        if (prev !== null && nextIndex === prev) {
+          nextIndex = (nextIndex + 1) % totalQuotes;
+        }
+        return nextIndex;
       });
     }, 2600);
 
     return () => clearInterval(interval);
   }, [isLoading]);
+
+  const loadingQuote =
+    quoteIndex === null ? t.initialLoadingQuote : t.loadingQuotes[quoteIndex] || t.initialLoadingQuote;
 
   const validateUser = async (
     rawInput: string,
@@ -195,7 +171,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
     status2 === "checking";
 
   return (
-    <div className="relative min-h-screen w-full bg-[#14181C] text-white flex flex-col justify-between items-center px-4 py-8 select-none">
+    <div className="relative min-h-[100dvh] w-full bg-[#14181C] text-white flex flex-col justify-between items-center px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] select-none">
       {/* Cinematic Ambient Glow Background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-gradient-to-tr from-[#FF8000]/10 via-[#00E054]/10 to-[#40BCF4]/10 rounded-full blur-[140px] opacity-40 animate-pulse-glow" />
@@ -216,21 +192,21 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
         </div>
 
         {/* Subtitle */}
-        <p className="text-[#9AB0C6] text-center text-sm md:text-base mb-8 font-medium">
-          Compare your Letterboxd film taste with friends!
+        <p className="text-[#9AB0C6] text-center text-sm md:text-base mb-6 sm:mb-8 font-medium px-2">
+          {t.subtitle}
         </p>
 
         {/* Input Card Container */}
-        <div className="w-full bg-[#1B2228]/80 backdrop-blur-md border border-[#2C3440] rounded-xl p-6 shadow-2xl space-y-5">
+        <div className="w-full min-h-[300px] bg-[#1B2228]/80 backdrop-blur-md border border-[#2C3440] rounded-xl p-5 sm:p-6 shadow-2xl flex flex-col justify-center space-y-5">
           {error && (
             <div className="flex items-center space-x-2 bg-red-900/30 border border-red-500/40 text-red-200 text-xs rounded-lg p-3">
               <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
-              <span>{error}</span>
+              <span>{translateHeroError(error, language)}</span>
             </div>
           )}
 
           {isLoading ? (
-            <div className="flex flex-col items-center justify-center gap-4 py-12">
+            <div className="flex-1 flex flex-col items-center justify-center gap-4 py-4">
               <div className="flex items-center gap-2">
                 <span className="w-3.5 h-3.5 rounded-full bg-[#00E054] animate-bounce [animation-delay:-0.3s]"></span>
                 <span className="w-3.5 h-3.5 rounded-full bg-[#FF8000] animate-bounce [animation-delay:-0.15s]"></span>
@@ -256,17 +232,20 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
               {/* First Username */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-[#9AB0C6] tracking-wide">
-                  First Profile
+                  {t.firstProfileLabel}
                 </label>
                 <div className="relative flex items-center">
                   <input
                     type="text"
                     value={username1}
-                    placeholder="Enter username, profile URL or boxd.it link..."
+                    placeholder={t.inputPlaceholder}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     onChange={(e) => handleUsername1Change(e.target.value)}
                     onBlur={() => username1.trim() && validateUser(username1, setStatus1, setError1, setUsername1)}
                     required
-                    className={`w-full bg-[#242C34] text-white text-sm rounded-lg pl-4 pr-10 py-3 border transition-all focus:outline-none ${
+                    className={`w-full bg-[#242C34] text-white text-base sm:text-sm rounded-lg pl-4 pr-10 py-3 border transition-all focus:outline-none select-text ${
                       status1 === "invalid"
                         ? "border-red-500/80 focus:border-red-500 focus:ring-1 focus:ring-red-500"
                         : status1 === "valid"
@@ -279,10 +258,10 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                       <Loader2 className="w-4 h-4 animate-spin text-[#9AB0C6] pointer-events-none" />
                     )}
                     {status1 === "valid" && (
-                      <div className="relative group cursor-pointer flex items-center" title="Profile verified!">
+                      <div className="relative group cursor-pointer flex items-center" title={t.profileVerified}>
                         <CheckCircle2 className="w-4 h-4 text-[#00E054]" />
                         <div className="absolute right-0 bottom-full mb-2 hidden group-hover:flex items-center space-x-1 bg-[#14181C] border border-[#00E054]/50 text-[#00E054] text-[11px] font-bold px-2.5 py-1 rounded-md shadow-xl whitespace-nowrap z-30 animate-fadeIn pointer-events-none">
-                          <span>Profile verified!</span>
+                          <span>{t.profileVerified}</span>
                         </div>
                       </div>
                     )}
@@ -294,7 +273,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                 {status1 === "invalid" && error1 && (
                   <p className="text-xs text-red-400 font-medium mt-1.5 flex items-center space-x-1 animate-fadeIn">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{error1}</span>
+                    <span>{translateHeroError(error1, language)}</span>
                   </p>
                 )}
               </div>
@@ -302,17 +281,20 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
               {/* Second Username */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-[#9AB0C6] tracking-wide">
-                  Second Profile
+                  {t.secondProfileLabel}
                 </label>
                 <div className="relative flex items-center">
                   <input
                     type="text"
                     value={username2}
-                    placeholder="Enter username, profile URL or boxd.it link..."
+                    placeholder={t.inputPlaceholder}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     onChange={(e) => handleUsername2Change(e.target.value)}
                     onBlur={() => username2.trim() && validateUser(username2, setStatus2, setError2, setUsername2)}
                     required
-                    className={`w-full bg-[#242C34] text-white text-sm rounded-lg pl-4 pr-10 py-3 border transition-all focus:outline-none ${
+                    className={`w-full bg-[#242C34] text-white text-base sm:text-sm rounded-lg pl-4 pr-10 py-3 border transition-all focus:outline-none select-text ${
                       status2 === "invalid"
                         ? "border-red-500/80 focus:border-red-500 focus:ring-1 focus:ring-red-500"
                         : status2 === "valid"
@@ -325,10 +307,10 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                       <Loader2 className="w-4 h-4 animate-spin text-[#9AB0C6] pointer-events-none" />
                     )}
                     {status2 === "valid" && (
-                      <div className="relative group cursor-pointer flex items-center" title="Profile verified!">
+                      <div className="relative group cursor-pointer flex items-center" title={t.profileVerified}>
                         <CheckCircle2 className="w-4 h-4 text-[#00E054]" />
                         <div className="absolute right-0 bottom-full mb-2 hidden group-hover:flex items-center space-x-1 bg-[#14181C] border border-[#00E054]/50 text-[#00E054] text-[11px] font-bold px-2.5 py-1 rounded-md shadow-xl whitespace-nowrap z-30 animate-fadeIn pointer-events-none">
-                          <span>Profile verified!</span>
+                          <span>{t.profileVerified}</span>
                         </div>
                       </div>
                     )}
@@ -340,32 +322,64 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                 {status2 === "invalid" && error2 && (
                   <p className="text-xs text-red-400 font-medium mt-1.5 flex items-center space-x-1 animate-fadeIn">
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{error2}</span>
+                    <span>{translateHeroError(error2, language)}</span>
                   </p>
                 )}
               </div>
 
               {/* Subtext info guide */}
-              <p className="text-[11px] text-[#9AB0C6]/80 font-normal text-center pt-1 italic">
-                You can paste a Letterboxd handle (@username), profile URL, or boxd.it link.
+              <p className="text-[11px] text-[#9AB0C6]/80 font-normal text-center pt-1 italic leading-relaxed">
+                {t.helperText}
               </p>
 
               {/* Match Button */}
               <button
                 type="submit"
                 disabled={isFormDisabled}
-                className="w-full bg-[#2C3440] hover:bg-[#00E054] hover:text-black text-[#9AB0C6] hover:font-bold text-sm font-medium py-3 px-4 rounded-lg transition-all duration-200 flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed group shadow-md"
+                className="w-full bg-[#2C3440] hover:bg-[#00E054] active:bg-[#00E054] hover:text-black active:text-black text-[#9AB0C6] hover:font-bold text-sm font-medium py-3.5 sm:py-3 px-4 rounded-lg transition-all duration-200 flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed group shadow-md cursor-pointer"
               >
-                <span>Compare Profiles</span>
+                <span>{t.compareButton}</span>
               </button>
             </form>
           )}
+        </div>
+
+        {/* Mini Language Switcher Box */}
+        <div className="w-full flex justify-end mt-2.5">
+          <div
+            role="group"
+            aria-label={t.languageSelectorLabel}
+            className="inline-flex items-center p-[3px] rounded-lg bg-[#171C22]/95 border border-[#2C3440] shadow-md"
+          >
+            {(["en", "tr"] as const).map((lang) => {
+              const isSelected = language === lang;
+              return (
+                <button
+                  key={lang}
+                  type="button"
+                  onClick={() => setLanguage(lang)}
+                  className={`relative px-2.5 py-1 rounded-md text-[10.5px] font-bold tracking-wider uppercase transition-colors duration-200 cursor-pointer focus:outline-none ${
+                    isSelected ? "text-red-200" : "text-[#8FA4B8] hover:text-white"
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="hero-lang-pill"
+                      transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-md bg-red-500/[0.18] border border-red-500/45 shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{lang.toUpperCase()}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       {/* Mandatory Footer Disclaimer */}
       <footer className="relative z-10 text-[#9AB0C6]/60 text-xs text-center mt-6">
-        Not affiliated with or endorsed by Letterboxd Limited.
+        {t.footerDisclaimer}
       </footer>
     </div>
   );
