@@ -17,7 +17,7 @@ import { useLanguage } from "./LanguageProvider";
 
 // İletişim bilgilerini buradan kolayca güncelleyebilirsin
 const CONTACT_CONFIG = {
-  email: "hello@matchboxd.app",
+  email: "matchboxdapp@gmail.com",
   letterboxdHandle: "yasirkocaman",
   letterboxdUrl: "https://letterboxd.com/yasirkocaman/",
   socialHandle: "@matchboxdapp",
