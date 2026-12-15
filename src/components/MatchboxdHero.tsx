@@ -264,7 +264,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
       {/* Top-Right 35mm Film Strip Contact Menu */}
       <div
         ref={contactWrapperRef}
-        className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 sm:right-6 z-40 w-[248px] sm:w-[260px]"
+        className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 sm:right-6 z-40 w-[272px] sm:w-[288px]"
       >
         <div
           className={`w-full rounded-xl bg-[#14181C]/95 backdrop-blur-md border overflow-hidden shadow-2xl transition-colors duration-200 ${
@@ -347,7 +347,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyEmail}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 hover:bg-[#1B2228] transition-colors cursor-pointer text-left group rounded-md"
+                    className="w-full flex items-center justify-between gap-2 px-2 py-2.5 hover:bg-[#1B2228] transition-colors cursor-pointer text-left group rounded-md"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-7 h-7 rounded-lg overflow-hidden bg-white flex items-center justify-center shrink-0 shadow-sm">
@@ -363,7 +363,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                         <div className="text-[10px] font-bold uppercase tracking-wider text-[#9AB0C6]">
                           {t.contactEmailLabel}
                         </div>
-                        <div className="text-xs font-semibold text-white truncate">
+                        <div className="text-[11.5px] font-semibold text-white truncate">
                           {copiedEmail ? t.contactCopied : CONTACT_CONFIG.email}
                         </div>
                       </div>
