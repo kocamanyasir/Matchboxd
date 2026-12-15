@@ -13,16 +13,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { extractCleanUsername } from "@/lib/username-utils";
 import { getApiUrl } from "@/lib/api-config";
 import { HERO_TRANSLATIONS, translateHeroError } from "@/lib/i18n";
+import { CONTACT_CONFIG } from "@/lib/contact";
 import { useLanguage } from "./LanguageProvider";
-
-// İletişim bilgilerini buradan kolayca güncelleyebilirsin
-const CONTACT_CONFIG = {
-  email: "matchboxdapp@gmail.com",
-  letterboxdHandle: "yasirkocaman",
-  letterboxdUrl: "https://letterboxd.com/yasirkocaman/",
-  socialHandle: "@matchboxdapp",
-  socialUrl: "https://x.com/",
-};
 
 interface MatchboxdHeroProps {
   onStartMatch: (user1: string, user2: string) => void;
@@ -316,7 +308,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                   aria-hidden="true"
                   className="absolute inset-y-0 left-0 w-4 bg-[#1B2228] border-r border-[#2C3440]/80 flex flex-col justify-between py-2 items-center pointer-events-none"
                 >
-                  {Array.from({ length: 9 }).map((_, idx) => (
+                  {Array.from({ length: 6 }).map((_, idx) => (
                     <span
                       key={`l-${idx}`}
                       className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]"
@@ -327,7 +319,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                   aria-hidden="true"
                   className="absolute inset-y-0 right-0 w-4 bg-[#1B2228] border-l border-[#2C3440]/80 flex flex-col justify-between py-2 items-center pointer-events-none"
                 >
-                  {Array.from({ length: 9 }).map((_, idx) => (
+                  {Array.from({ length: 6 }).map((_, idx) => (
                     <span
                       key={`r-${idx}`}
                       className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]"
@@ -373,39 +365,12 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                     </span>
                   </button>
 
-                  {/* Frame 2: Letterboxd */}
-                  <a
-                    href={CONTACT_CONFIG.letterboxdUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 hover:bg-[#1B2228] transition-colors cursor-pointer text-left group rounded-md"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-lg overflow-hidden bg-[#14181C] border border-[#2C3440] flex items-center justify-center shrink-0">
-                        <svg viewBox="0 0 24 24" className="w-6 h-6" aria-hidden="true">
-                          <circle cx="6" cy="12" r="2.7" fill="#FF8000" />
-                          <circle cx="12" cy="12" r="2.7" fill="#00E054" />
-                          <circle cx="18" cy="12" r="2.7" fill="#40BCF4" />
-                        </svg>
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#9AB0C6]">
-                          {t.contactLetterboxdLabel}
-                        </div>
-                        <div className="text-xs font-semibold text-white truncate">
-                          @{CONTACT_CONFIG.letterboxdHandle}
-                        </div>
-                      </div>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#9AB0C6] group-hover:text-white transition-colors" />
-                  </a>
-
-                  {/* Frame 3: X / Twitter */}
+                  {/* Frame 2: X / Twitter */}
                   <a
                     href={CONTACT_CONFIG.socialUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 hover:bg-[#1B2228] transition-colors cursor-pointer text-left group rounded-md"
+                    className="w-full flex items-center justify-between gap-2 px-2 py-2.5 hover:bg-[#1B2228] transition-colors cursor-pointer text-left group rounded-md"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-7 h-7 rounded-lg overflow-hidden bg-black border border-[#2C3440] flex items-center justify-center shrink-0">
@@ -417,7 +382,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                         <div className="text-[10px] font-bold uppercase tracking-wider text-[#9AB0C6]">
                           {t.contactSocialLabel}
                         </div>
-                        <div className="text-xs font-semibold text-white truncate">
+                        <div className="text-[11.5px] font-semibold text-white truncate">
                           {CONTACT_CONFIG.socialHandle}
                         </div>
                       </div>

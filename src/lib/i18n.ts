@@ -15,7 +15,6 @@ export interface HeroTranslations {
   contactButton: string;
   contactEmailLabel: string;
   contactCopied: string;
-  contactLetterboxdLabel: string;
   contactSocialLabel: string;
   compareFailedFallback: string;
   genericErrorFallback: string;
@@ -36,7 +35,6 @@ export const HERO_TRANSLATIONS: Record<Language, HeroTranslations> = {
     contactButton: "Contact Us",
     contactEmailLabel: "Email",
     contactCopied: "Copied!",
-    contactLetterboxdLabel: "Letterboxd",
     contactSocialLabel: "X / Twitter",
     compareFailedFallback: "Failed to compare profiles.",
     genericErrorFallback: "Something went wrong. Please check the usernames and try again.",
@@ -89,7 +87,6 @@ export const HERO_TRANSLATIONS: Record<Language, HeroTranslations> = {
     contactButton: "Bize Ulaşın",
     contactEmailLabel: "E-posta",
     contactCopied: "Kopyalandı!",
-    contactLetterboxdLabel: "Letterboxd",
     contactSocialLabel: "X / Twitter",
     compareFailedFallback: "Profiller karşılaştırılamadı.",
     genericErrorFallback: "Bir sorun oluştu. Kullanıcı adlarını kontrol edip tekrar dene.",

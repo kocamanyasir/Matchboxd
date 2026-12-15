@@ -19,6 +19,8 @@ import {
   Clapperboard,
   Star,
   AlertCircle,
+  Mail,
+  Copy,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { LetterboxdStars } from "./LetterboxdStars";
@@ -27,7 +29,8 @@ import { normalizeTitle, getLetterboxdUrl, getPersonLetterboxdUrl } from "@/lib/
 import { getApiUrl } from "@/lib/api-config";
 import { ShareMatchModal } from "./ShareMatchModal";
 import { useLanguage } from "./LanguageProvider";
-import { DASHBOARD_TRANSLATIONS, DashboardTranslations } from "@/lib/i18n";
+import { DASHBOARD_TRANSLATIONS, HERO_TRANSLATIONS, DashboardTranslations } from "@/lib/i18n";
+import { CONTACT_CONFIG } from "@/lib/contact";
 
 interface ComparisonDashboardProps {
   result: ComparisonResult;
@@ -438,9 +441,13 @@ export const ComparisonDashboard = ({
 }: ComparisonDashboardProps) => {
   const { language } = useLanguage();
   const d = DASHBOARD_TRANSLATIONS[language];
+  const contactT = HERO_TRANSLATIONS[language];
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isShareUnavailableOpen, setIsShareUnavailableOpen] = useState(false);
   const shareBtnWrapperRef = useRef<HTMLDivElement>(null);
+  const [isContactOpen, setIsContactOpen] = useState(false);
+  const [copiedContactEmail, setCopiedContactEmail] = useState(false);
+  const contactBtnWrapperRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<"all" | "favorites" | "hottakes">("all");
   const [sortBy, setSortBy] = useState<SortOption>("combined");
   const [isSortOpen, setIsSortOpen] = useState(false);
@@ -494,7 +501,37 @@ export const ComparisonDashboard = ({
 
   useEffect(() => {
     setIsShareUnavailableOpen(false);
+    setIsContactOpen(false);
   }, [result]);
+
+  useEffect(() => {
+    if (!isContactOpen) return;
+    const handleOutside = (e: PointerEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (contactBtnWrapperRef.current && target && !contactBtnWrapperRef.current.contains(target)) {
+        setIsContactOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsContactOpen(false);
+    };
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("touchstart", handleOutside, true);
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("touchstart", handleOutside, true);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [isContactOpen]);
+
+  const handleCopyContactEmail = () => {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(CONTACT_CONFIG.email).catch(() => {});
+    }
+    setCopiedContactEmail(true);
+    setTimeout(() => setCopiedContactEmail(false), 1800);
+  };
 
   useEffect(() => {
     if (!isShareUnavailableOpen) return;
@@ -1051,7 +1088,7 @@ export const ComparisonDashboard = ({
             <h1 className="text-2xl font-bold font-sans">Matchboxd</h1>
           </div>
 
-          <div className="flex items-center space-x-2.5 sm:space-x-3">
+          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
             <div ref={shareBtnWrapperRef} className="relative">
               <motion.button
                 type="button"
@@ -1121,6 +1158,98 @@ export const ComparisonDashboard = ({
               <RefreshCw className="w-4 h-4 transition-transform duration-300 group-hover:rotate-90 shrink-0" />
               <span>{d.newMatch}</span>
             </motion.button>
+
+            {/* 3rd Blue Button: Contact Us */}
+            <div ref={contactBtnWrapperRef} className="relative">
+              <motion.button
+                type="button"
+                onClick={() => setIsContactOpen((prev) => !prev)}
+                aria-expanded={isContactOpen}
+                whileHover={{ scale: 1.03, y: -1 }}
+                whileTap={{ scale: 0.94, y: 1 }}
+                transition={{ type: "spring", stiffness: 500, damping: 25 }}
+                className="flex items-center space-x-2 bg-[#40BCF4] hover:bg-[#2aaae5] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(64,188,244,0.28)] hover:shadow-[0_0_24px_rgba(64,188,244,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
+              >
+                <Mail className="w-4 h-4 text-black transition-transform duration-200 group-hover:scale-110 shrink-0" />
+                <span>{contactT.contactButton}</span>
+              </motion.button>
+
+              <AnimatePresence>
+                {isContactOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                    transition={{ duration: 0.16, ease: "easeOut" }}
+                    className="absolute top-[calc(100%+10px)] right-0 z-[100] w-[264px] max-w-[calc(100vw-2rem)]"
+                  >
+                    <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#40BCF4]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(64,188,244,0.25)] rounded-xl p-1.5 divide-y divide-[#2C3440]">
+                      {/* Gmail */}
+                      <button
+                        type="button"
+                        onClick={handleCopyContactEmail}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#242C34] transition-colors cursor-pointer text-left group rounded-lg"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg overflow-hidden bg-white flex items-center justify-center shrink-0 shadow-sm">
+                            <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+                              <path fill="#4285F4" d="M2 6.5V18a1.5 1.5 0 0 0 1.5 1.5H6V11l6 4.5L18 11v8.5h2.5A1.5 1.5 0 0 0 22 18V6.5a2 2 0 0 0-3.2-1.6L12 10 5.2 4.9A2 2 0 0 0 2 6.5Z" />
+                              <path fill="#EA4335" d="M6 11V5.5L12 10l6-4.5V11l-6 4.5L6 11Z" />
+                              <path fill="#34A853" d="M18 11v8.5h2.5A1.5 1.5 0 0 0 22 18V8l-4 3Z" />
+                              <path fill="#FBBC05" d="M2 8v10a1.5 1.5 0 0 0 1.5 1.5H6V11L2 8Z" />
+                              <path fill="#C5221F" d="M2 6.5V8l4 3V5.5L5.2 4.9A2 2 0 0 0 2 6.5Z" />
+                            </svg>
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#9AB0C6]">
+                              {contactT.contactEmailLabel}
+                            </div>
+                            <div className="text-[11.5px] font-semibold text-white truncate">
+                              {copiedContactEmail ? contactT.contactCopied : CONTACT_CONFIG.email}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-[#9AB0C6] group-hover:text-white transition-colors">
+                          {copiedContactEmail ? (
+                            <Check className="w-3.5 h-3.5 text-[#00E054]" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </span>
+                      </button>
+
+                      {/* X / Twitter */}
+                      <a
+                        href={CONTACT_CONFIG.socialUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#242C34] transition-colors cursor-pointer text-left group rounded-lg"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg overflow-hidden bg-black border border-[#2C3440] flex items-center justify-center shrink-0">
+                            <svg viewBox="0 0 24 24" className="w-4 h-4 text-white" fill="currentColor" aria-hidden="true">
+                              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                            </svg>
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-[#9AB0C6]">
+                              {contactT.contactSocialLabel}
+                            </div>
+                            <div className="text-[11.5px] font-semibold text-white truncate">
+                              {CONTACT_CONFIG.socialHandle}
+                            </div>
+                          </div>
+                        </div>
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#9AB0C6] group-hover:text-white transition-colors" />
+                      </a>
+
+                      {/* Arrow caret */}
+                      <div className="absolute -top-1.5 right-6 w-3 h-3 rotate-45 bg-[#1B2228] border-t border-l border-[#40BCF4]/70 pointer-events-none" />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </div>
 
