@@ -115,6 +115,23 @@ export function b1SetUserCache(
 // KARŞILAŞTIRMA (COMPARISON) ÖNBELLEĞİ YÖNETİMİ
 // ============================================================================
 
+function flipComparisonResult(result: ComparisonResult): ComparisonResult {
+  const flipMovie = (m: ComparisonResult["sharedMovies"][number]) => ({
+    ...m,
+    user1Rating: m.user2Rating,
+    user2Rating: m.user1Rating,
+  });
+
+  return {
+    ...result,
+    user1: result.user2,
+    user2: result.user1,
+    sharedMovies: result.sharedMovies.map(flipMovie),
+    topMatch: result.topMatch ? flipMovie(result.topMatch) : null,
+    hotTakes: result.hotTakes.map(flipMovie),
+  };
+}
+
 export function b1GetComparisonCache(user1: string, user2: string): ComparisonResult | null {
   if (!ENABLE_B1_CACHE) return null;
   const key = getComparisonCacheKey(user1, user2);
@@ -129,13 +146,11 @@ export function b1GetComparisonCache(user1: string, user2: string): ComparisonRe
     return null;
   }
 
-  // Eğer önbellekteki sonucun cinemaSynergy verisi eksikse veya afiş bozuksa
+  // Eğer önbellekteki sonucun cinemaSynergy verisi eksikse veya posterUrl tamamen boşsa
   // eski/eksik önbelleği temizle ve taze analiz yapılmasını sağla
   if (
     !entry.result.cinemaSynergy ||
-    entry.result.sharedMovies.some(
-      (m) => !m.posterUrl || m.posterUrl.includes("empty-poster")
-    )
+    entry.result.sharedMovies.some((m) => !m.posterUrl)
   ) {
     comparisonCache.delete(key);
     console.log(`[b1-cache] EKSİK/BOZUK VERİ: ${key} karşılaştırma önbelleği temizlendi, yeniden taranacak.`);
@@ -149,8 +164,20 @@ export function b1GetComparisonCache(user1: string, user2: string): ComparisonRe
     entry.result.user2.avatarUrl = upgradeLetterboxdAvatarUrl(entry.result.user2.avatarUrl);
   }
 
+  const reqUser1 = normalizeKey(user1);
+  const reqUser2 = normalizeKey(user2);
+  const cachedUser1 = normalizeKey(entry.result.user1?.username || "");
+  const cachedUser2 = normalizeKey(entry.result.user2?.username || "");
+
+  // Eğer ikili sırası ters istenmişse (örn. önce A vs B, sonra B vs A),
+  // önbellekteki veriyi bozmadan user1/user2 perspektifini çevirerek dön.
+  const finalResult =
+    cachedUser1 === reqUser2 && cachedUser2 === reqUser1
+      ? flipComparisonResult(entry.result)
+      : entry.result;
+
   console.log(`[b1-cache] CACHE HIT (Karşılaştırma): ${key} bellekten 0ms ile dönderildi!`);
-  return entry.result;
+  return finalResult;
 }
 
 export function b1SetComparisonCache(user1: string, user2: string, result: ComparisonResult): void {

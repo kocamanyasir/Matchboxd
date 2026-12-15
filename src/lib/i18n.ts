@@ -12,6 +12,11 @@ export interface HeroTranslations {
   initialLoadingQuote: string;
   loadingQuotes: string[];
   languageSelectorLabel: string;
+  contactButton: string;
+  contactEmailLabel: string;
+  contactCopied: string;
+  contactLetterboxdLabel: string;
+  contactSocialLabel: string;
   compareFailedFallback: string;
   genericErrorFallback: string;
 }
@@ -25,9 +30,14 @@ export const HERO_TRANSLATIONS: Record<Language, HeroTranslations> = {
     profileVerified: "Profile verified!",
     helperText: "You can paste a Letterboxd handle (@username), profile URL, or boxd.it link.",
     compareButton: "Compare Profiles",
-    footerDisclaimer: "Not affiliated with or endorsed by Letterboxd Limited.",
+    footerDisclaimer: "Not affiliated with or endorsed by Letterboxd.",
     initialLoadingQuote: "Analyzing profiles & matching films...",
     languageSelectorLabel: "Language selector",
+    contactButton: "Contact Us",
+    contactEmailLabel: "Email",
+    contactCopied: "Copied!",
+    contactLetterboxdLabel: "Letterboxd",
+    contactSocialLabel: "X / Twitter",
     compareFailedFallback: "Failed to compare profiles.",
     genericErrorFallback: "Something went wrong. Please check the usernames and try again.",
     loadingQuotes: [
@@ -73,16 +83,21 @@ export const HERO_TRANSLATIONS: Record<Language, HeroTranslations> = {
     profileVerified: "Profil doğrulandı!",
     helperText: "Letterboxd @kullanici, profil URL'si veya boxd.it linki yapıştırabilirsin.",
     compareButton: "Profilleri Karşılaştır",
-    footerDisclaimer: "Letterboxd Limited ile bağlantılı veya onun tarafından onaylı değildir.",
+    footerDisclaimer: "Letterboxd ile bağlantılı veya onun tarafından onaylı değildir.",
     initialLoadingQuote: "Profiller analiz ediliyor ve filmler eşleştiriliyor...",
     languageSelectorLabel: "Dil seçici",
+    contactButton: "Bize Ulaşın",
+    contactEmailLabel: "E-posta",
+    contactCopied: "Kopyalandı!",
+    contactLetterboxdLabel: "Letterboxd",
+    contactSocialLabel: "X / Twitter",
     compareFailedFallback: "Profiller karşılaştırılamadı.",
     genericErrorFallback: "Bir sorun oluştu. Kullanıcı adlarını kontrol edip tekrar dene.",
     loadingQuotes: [
       "Açılış sahnesi tekrar izleniyor...",
       "5 yıldızlık başyapıtlar karşılaştırılıyor...",
       "The Godfather'a kim yarım yıldız vermiş kontrol ediliyor...",
-      "Criterion arşivine danışılıyor...",
+      "Criterion Koleksiyonu'na danışılıyor...",
       "Zıt fikirli filmler avlanıyor...",
       "Arka planda Denis Villeneuve tartışılıyor...",
       "Aynı gün Barbie ve Oppenheimer izleyen var mı bakılıyor...",
@@ -90,25 +105,25 @@ export const HERO_TRANSLATIONS: Record<Language, HeroTranslations> = {
       "İkinizin de ağlayarak 5 yıldız verdiği o film aranıyor...",
       "Her şeye neden ya 5 yıldız ya 1 yıldız verdiğiniz analiz ediliyor...",
       "Top 4'ünü 3 iş gününde bir değiştiren kişi aranıyor...",
-      "'Drive' veya 'Blade Runner 2049' şu an tüm kişiliğiniz mi diye bakılıyor...",
+      "'Drive' veya 'Blade Runner 2049'u kişilik özelliği sanan var mı bakılıyor...",
       "Mulholland Drive'ın sonunu gerçekten kimin anladığı belirleniyor...",
-      "İzleme listenizde bekleyen 1.400 izlenmemiş film görmezden geliniyor...",
+      "İzleme listenizde biriken 1.400 izlenmemiş film görmezden geliniyor...",
       "Ana karakter gıcık diye filme yarım yıldız veren tespit ediliyor...",
       "Animasyon sinema mıdır tartışılıyor (spoiler: öyledir)...",
       "Hangi Gaspar Noé filminin başınızı ağrıttığı karşılaştırılıyor...",
       "'Se7en'daki kutunun bıraktığı duygusal hasar hesaplanıyor...",
       "'La La Land'in sonuna kimin daha çok üzüldüğü ölçülüyor...",
       "Sabah rutinini Patrick Bateman'a göre kuran var mı bakılıyor...",
-      "Tarantino için kaç yakın çekim ayak sahnesine katlandığınız sayılıyor...",
-      "'Tenet'taki zaman akışını anladınız mı yoksa basa uyup kafa mı salladınız bakılıyor...",
+      "Tarantino hatırına kaç yakın çekim ayak sahnesi izlediğiniz sayılıyor...",
+      "'Tenet'taki zaman akışını anladınız mı yoksa müziğin basına kapılıp kafa mı salladınız bakılıyor...",
       "Javier Bardem'in saç kesimi yüzünden 'No Country for Old Men' komedi sayılır mı tartışılıyor...",
       "'Midsommar'da Florence Pugh'nun yaşattığı duygusal felç ölçülüyor...",
-      "Keyfi azıcık kaçınca 'Gone Girl'ü yeniden izleyenler kontrol ediliyor...",
+      "Canı azıcık sıkılınca 'Gone Girl'ü tekrar açanlar tespit ediliyor...",
       "Saten akrep ceketini şakasına değil ciddi ciddi kimin giydiği aranıyor...",
       "'Nightcrawler'da Jake Gyllenhaal'un monoloğundaki nabzınız ölçülüyor...",
       "Stan Lee'nin kadrajdan geçmesi bekleniyor...",
       "'The Shining' koridorunda kırmızı balon aranıyor...",
-      "Arka planda Pulp Fiction çalarken direksiyondaki kanlar siliniyor...",
+      "Arka planda Pulp Fiction müzikleri çalarken direksiyondaki kanlar siliniyor...",
       "'Titanic'te o kapıda Jack için gerçekten yer var mıydı kontrol ediliyor...",
       "'The Matrix'te birkaç mermiden sıyrılmak için çatıya çıkılıyor...",
     ],
@@ -335,6 +350,9 @@ export const SHARE_TRANSLATIONS: Record<Language, ShareTranslations> = {
 export interface DashboardTranslations {
   unrated: string;
   shareMatch: string;
+  shareMatchUnavailable: string;
+  shareUnavailableTitle: string;
+  shareUnavailableDesc: string;
   newMatch: string;
   previousSlide: string;
   nextSlide: string;
@@ -353,6 +371,8 @@ export interface DashboardTranslations {
   ratingBalance: string;
   generosityBalanced: string;
   generosityMore: (name: string, diff: string) => string;
+  generosityNoRatingsYet: string;
+  generosityNeedBothRatings: string;
   personaStarNemesisTitle: string;
   personaStarNemesisDesc: string;
   personaSoberTitle: string;
@@ -422,6 +442,7 @@ export interface DashboardTranslations {
   parallelBannerBetweenUsers: string;
   parallelBannerAfterU2: string;
   tabAllShared: (count: number) => string;
+  tabRecommendedPicks: (count: number) => string;
   tabMutualFavorites: (count: number) => string;
   tabHotTakes: (count: number) => string;
   sortPrefix: string;
@@ -453,6 +474,10 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
   en: {
     unrated: "Unrated",
     shareMatch: "Share Match",
+    shareMatchUnavailable: "Share Card Unavailable",
+    shareUnavailableTitle: "SHARE CARD UNAVAILABLE",
+    shareUnavailableDesc:
+      "Both Mutual Favorites and Hot Takes are empty, so a shareable match card cannot be generated.",
     newMatch: "New Match",
     previousSlide: "Previous slide",
     nextSlide: "Next slide",
@@ -472,6 +497,8 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     ratingBalance: "Rating Balance",
     generosityBalanced: "Balanced (Rating standards are very close)",
     generosityMore: (name, diff) => `${name} is +${diff} ★ more generous`,
+    generosityNoRatingsYet: "No Ratings Yet",
+    generosityNeedBothRatings: "Ratings from both profiles are needed to compare",
     personaStarNemesisTitle: "Harsh Critic",
     personaStarNemesisDesc: "Tough to please, stingy with stars",
     personaSoberTitle: "Balanced Rater",
@@ -546,6 +573,7 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     parallelBannerBetweenUsers: "and",
     parallelBannerAfterU2: "'s profiles.",
     tabAllShared: (count) => `All Shared (${count})`,
+    tabRecommendedPicks: (count) => `Recommended Picks (${count})`,
     tabMutualFavorites: (count) => `Mutual Favorites (${count})`,
     tabHotTakes: (count) => `Hot Takes (${count})`,
     sortPrefix: "Sort:",
@@ -575,6 +603,10 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
   tr: {
     unrated: "Puansız",
     shareMatch: "Eşleşmeyi Paylaş",
+    shareMatchUnavailable: "Paylaşım Kartı Kullanılamaz",
+    shareUnavailableTitle: "PAYLAŞIM KARTI KULLANILAMAZ",
+    shareUnavailableDesc:
+      "Hem Ortak Favoriler hem de Zıt Fikirler boş olduğu için paylaşım kartı oluşturulamıyor.",
     newMatch: "Yeni Eşleşme",
     previousSlide: "Önceki slayt",
     nextSlide: "Sonraki slayt",
@@ -594,6 +626,8 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     ratingBalance: "Puan Dengesi",
     generosityBalanced: "Dengeli (Puan standartları çok yakın)",
     generosityMore: (name, diff) => `${name} +${diff} ★ daha cömert`,
+    generosityNoRatingsYet: "Henüz Puan Yok",
+    generosityNeedBothRatings: "Kıyaslama için her iki profilde de puan gerekli",
     personaStarNemesisTitle: "Katı Eleştirmen",
     personaStarNemesisDesc: "Beğenmesi zor, yıldız konusunda katı",
     personaSoberTitle: "Dengeli Puanlayıcı",
@@ -668,6 +702,7 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     parallelBannerBetweenUsers: "ve",
     parallelBannerAfterU2: " profillerinden en yüksek puanlı öneriler yer alıyor.",
     tabAllShared: (count) => `Tüm Ortaklar (${count})`,
+    tabRecommendedPicks: (count) => `Önerilen Filmler (${count})`,
     tabMutualFavorites: (count) => `Ortak Favoriler (${count})`,
     tabHotTakes: (count) => `Zıt Fikirler (${count})`,
     sortPrefix: "Sırala:",

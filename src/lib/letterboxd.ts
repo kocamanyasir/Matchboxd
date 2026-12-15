@@ -2338,7 +2338,9 @@ export async function compareUserProfiles(
   // ana eşleşme yanıtını bloklayıp geciktirmemek için burada bekletilmez.
   const watchlistRecommendations: WatchlistItem[] = [];
 
-  const cinemaSynergy = computeCinemaSynergy(finalSharedMovies);
+  const cinemaSynergy = isGenreMatchFallback
+    ? computeCinemaSynergy([])
+    : computeCinemaSynergy(finalSharedMovies);
 
   const comparisonResult: ComparisonResult = {
     user1: profile1,

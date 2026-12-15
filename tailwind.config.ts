@@ -26,12 +26,17 @@ const config: Config = {
       animation: {
         'spin-slow': 'spin 12s linear infinite',
         'pulse-glow': 'pulseGlow 3s ease-in-out infinite',
+        'fadeIn': 'fadeIn 0.2s ease-out forwards',
       },
       keyframes: {
         pulseGlow: {
           '0%, 100%': { opacity: '0.4', transform: 'scale(1)' },
           '50%': { opacity: '0.8', transform: 'scale(1.05)' },
-        }
+        },
+        fadeIn: {
+          '0%': { opacity: '0', transform: 'translateY(4px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
       }
     },
   },

@@ -1,3 +1,4 @@
+import QRCode from "qrcode";
 import { ComparisonResult, MatchedMovie } from "./types";
 import { getMatchTier } from "./match-tier";
 import { Language, SHARE_TRANSLATIONS } from "./i18n";
@@ -10,6 +11,7 @@ export interface ShareCardCanvasInput {
   favoritesCount: number;
   hotTakesCount: number;
   language?: Language;
+  shareUrl?: string;
 }
 
 const DEFAULT_AVATAR = "/empty-avatar.webp";
@@ -37,7 +39,7 @@ async function loadImageSafe(src: string): Promise<HTMLImageElement | null> {
       const img = new Image();
       if (withCors) img.crossOrigin = "anonymous";
       img.referrerPolicy = "no-referrer";
-      const timer = setTimeout(() => resolve(null), 5000);
+      const timer = setTimeout(() => resolve(null), 2500);
       img.onload = () => {
         clearTimeout(timer);
         resolve(img.naturalWidth > 0 ? img : null);
@@ -50,7 +52,7 @@ async function loadImageSafe(src: string): Promise<HTMLImageElement | null> {
     });
 
   const corsUrl = getCORSFriendlyUrl(src);
-  const loaded = await tryLoad(corsUrl, !corsUrl.startsWith("/"));
+  const loaded = await tryLoad(corsUrl, !corsUrl.startsWith("/") && !corsUrl.startsWith("data:"));
   if (loaded) return loaded;
 
   // Eğer 1000x1000 yükseltilmiş URL başarısız olursa orijinal boyutu dene
@@ -220,6 +222,7 @@ export async function renderShareCardToBlob(input: ShareCardCanvasInput): Promis
     favoritesCount,
     hotTakesCount,
     language = "en",
+    shareUrl,
   } = input;
   const t = SHARE_TRANSLATIONS[language];
   const isParallel = result.matchPercentage === 0 || Boolean(result.isGenreMatchFallback);
@@ -227,10 +230,29 @@ export async function renderShareCardToBlob(input: ShareCardCanvasInput): Promis
   const visibleMovies = topAgreedMovies.slice(0, 5);
   const extraCount = Math.max(0, topAgreedMovies.length - 5);
 
-  // Load images in parallel (en fazla 5 afiş)
-  const [avatar1Img, avatar2Img, ...posterImgs] = await Promise.all([
+  const qrTargetUrl =
+    shareUrl ||
+    `https://matchboxd.app/?user1=${encodeURIComponent(result.user1.username)}&user2=${encodeURIComponent(
+      result.user2.username
+    )}`;
+
+  // Generate QR code data URL and load all images in parallel
+  const qrImgPromise = QRCode.toDataURL(qrTargetUrl, {
+    width: 160,
+    margin: 1,
+    errorCorrectionLevel: "M",
+    color: {
+      dark: "#11161C",
+      light: "#FFFFFF",
+    },
+  })
+    .then((dataUrl) => loadImageSafe(dataUrl))
+    .catch(() => null);
+
+  const [avatar1Img, avatar2Img, qrImg, ...posterImgs] = await Promise.all([
     loadImageSafe(result.user1.avatarUrl || DEFAULT_AVATAR),
     loadImageSafe(result.user2.avatarUrl || DEFAULT_AVATAR),
+    qrImgPromise,
     ...visibleMovies.map((m) => loadImageSafe(m.posterUrl)),
   ]);
 
@@ -641,7 +663,7 @@ export async function renderShareCardToBlob(input: ShareCardCanvasInput): Promis
     ctx.fillText(String(st.value), sx + statW / 2, r3Y + 44);
   });
 
-  // 6. Footer Bar: QR placeholder + CTA
+  // 6. Footer Bar: QR Code + CTA
   const fY = 680;
   const fH = 62;
   drawRoundedRectPath(ctx, PAD_X, fY, CARD_W, fH, 16);
@@ -655,17 +677,25 @@ export async function renderShareCardToBlob(input: ShareCardCanvasInput): Promis
   const qrX = PAD_X + 12;
   const qrY = fY + (fH - qrSize) / 2;
   drawRoundedRectPath(ctx, qrX, qrY, qrSize, qrSize, 8);
-  ctx.fillStyle = "#1C252E";
+  ctx.fillStyle = qrImg ? "#FFFFFF" : "#1C252E";
   ctx.fill();
-  ctx.strokeStyle = "#2E3B4A";
+  ctx.strokeStyle = qrImg ? "#FFFFFF" : "#2E3B4A";
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  ctx.fillStyle = "#8FA4B8";
-  ctx.font = font(800, 11);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText("QR", qrX + qrSize / 2, qrY + qrSize / 2 + 0.5);
+  if (qrImg) {
+    ctx.save();
+    drawRoundedRectPath(ctx, qrX, qrY, qrSize, qrSize, 8);
+    ctx.clip();
+    ctx.drawImage(qrImg, qrX + 2, qrY + 2, qrSize - 4, qrSize - 4);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = "#8FA4B8";
+    ctx.font = font(800, 11);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("QR", qrX + qrSize / 2, qrY + qrSize / 2 + 0.5);
+  }
 
   ctx.textAlign = "left";
   ctx.fillStyle = "#FFFFFF";

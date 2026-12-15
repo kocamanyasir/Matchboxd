@@ -69,6 +69,7 @@ export async function resolveUsernameAsync(input: string): Promise<string> {
 
 export async function validateLetterboxdUsername(username: string): Promise<{
   valid: boolean;
+  unverified?: boolean;
   username: string;
   error?: string;
 }> {
@@ -90,13 +91,15 @@ export async function validateLetterboxdUsername(username: string): Promise<{
     };
   }
 
+  const headers = {
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+  };
+
   try {
     const res = await fetch(`https://letterboxd.com/${cleanUsername}/films/`, {
       method: "GET",
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      },
+      headers,
       next: { revalidate: 60 },
     });
 
@@ -108,8 +111,36 @@ export async function validateLetterboxdUsername(username: string): Promise<{
       };
     }
 
-    return { valid: true, username: cleanUsername };
-  } catch (err) {
-    return { valid: true, username: cleanUsername };
+    if (res.ok) {
+      return { valid: true, username: cleanUsername };
+    }
+  } catch {
+    // Fall through to RSS check
   }
+
+  // Fallback: Letterboxd RSS feed is often reachable even when HTML pages return 403/Cloudflare
+  try {
+    const rssRes = await fetch(`https://letterboxd.com/${cleanUsername}/rss/`, {
+      method: "GET",
+      headers,
+      next: { revalidate: 60 },
+    });
+
+    if (rssRes.status === 404) {
+      return {
+        valid: false,
+        username: cleanUsername,
+        error: `No Letterboxd profile found for @${cleanUsername}.`,
+      };
+    }
+
+    if (rssRes.ok) {
+      return { valid: true, username: cleanUsername };
+    }
+  } catch {
+    // Ignore transient network errors
+  }
+
+  // Could not confirm via HTTP (e.g. Cloudflare 403); allow submission to Puppeteer without showing a false green tick
+  return { valid: true, unverified: true, username: cleanUsername };
 }

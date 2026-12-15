@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { motion, useAnimationFrame, useMotionValue, useTransform } from "framer-motion";
 import { MatchedMovie, MIN_HOT_TAKE_DIFF } from "@/lib/types";
 import { Trophy, ArrowRight, Sparkles, Film, Sparkle } from "lucide-react";
 import { LetterboxdStars } from "./LetterboxdStars";
@@ -54,9 +54,9 @@ const PosterImage: React.FC<{
   if (failed || isPlaceholder) {
     return (
       <div
-        className={`bg-gradient-to-br from-[#1E262F] via-[#141A1F] to-[#0E1317] border border-[#2C3440]/60 flex flex-col items-center justify-center p-2.5 text-center select-none w-full h-full relative overflow-hidden group ${className}`}
+        className={`bg-gradient-to-br from-[#242C34] via-[#1B2228] to-[#14181C] border border-[#2C3440]/60 flex flex-col items-center justify-center p-2.5 text-center select-none w-full h-full relative overflow-hidden group ${className}`}
       >
-        <div className="absolute inset-0 bg-radial from-[#00E054]/5 to-transparent pointer-events-none" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,224,84,0.06)_0%,transparent_70%)] pointer-events-none" />
         <Film className="w-6 h-6 text-[#00E054]/70 mb-1.5 shrink-0 transition-transform group-hover:scale-110" />
         <span className="text-[10px] font-bold text-white/90 leading-tight line-clamp-2 px-1">
           {alt}
@@ -72,7 +72,7 @@ const PosterImage: React.FC<{
   return (
     <div className="relative w-full h-full bg-[#1B2228]">
       {!loaded && (
-        <div className="absolute inset-0 bg-gradient-to-br from-[#1E262F] via-[#242C34] to-[#14181C] animate-pulse" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#242C34] via-[#1B2228] to-[#14181C] animate-pulse" />
       )}
       <img
         ref={imgRef}
@@ -114,6 +114,35 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
   const [batchIndex, setBatchIndex] = useState(0);
   const { language } = useLanguage();
   const t = SHOWREEL_TRANSLATIONS[language];
+
+  // Continuous orbit angle so transitioning from orbiting -> slowing never snaps back to 0°
+  const orbitRotation = useMotionValue(0);
+  const counterRotation = useTransform(orbitRotation, (v) => -v);
+  const slowingStartRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (phase === "slowing") {
+      slowingStartRef.current = performance.now();
+    } else {
+      slowingStartRef.current = null;
+    }
+  }, [phase]);
+
+  useAnimationFrame((_time, delta) => {
+    if (phase === "spotlight") return;
+    const clampedDeltaSec = Math.min(delta, 50) / 1000;
+    const baseSpeedDegPerSec = 36; // 360° per 10s
+
+    if (phase === "slowing") {
+      const start = slowingStartRef.current ?? performance.now();
+      const progress = Math.min(1, (performance.now() - start) / 2000);
+      const easeOutFactor = (1 - progress) * (1 - progress);
+      orbitRotation.set(orbitRotation.get() + baseSpeedDegPerSec * easeOutFactor * clampedDeltaSec);
+      return;
+    }
+
+    orbitRotation.set(orbitRotation.get() + baseSpeedDegPerSec * clampedDeltaSec);
+  });
 
   // 1. HOT TAKE VERİ TESPİTİ:
   // İki kullanıcının da puan verdiği filmler arasından puan farkı en yüksek olanı (Math.abs(rating1 - rating2)) bul
@@ -341,7 +370,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
           <span className="block text-[11px] text-white font-bold truncate max-w-[82px] sm:max-w-[95px]" title={name2}>
             {name2}
           </span>
-          <LetterboxdStars rating={movie.user2Rating} color="#FF8000" size="w-2.5 h-2.5 sm:w-3 sm:h-3" showScoreText />
+          <LetterboxdStars rating={movie.user2Rating} color="#40BCF4" size="w-2.5 h-2.5 sm:w-3 sm:h-3" showScoreText />
         </div>
       </div>
     </div>
@@ -354,7 +383,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
       }`}
     >
       {/* Background Ambient Glow */}
-      <div className="absolute inset-0 bg-radial from-[#1B2228]/80 to-[#14181C] pointer-events-none" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(27,34,40,0.8)_0%,#14181C_100%)] pointer-events-none" />
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[750px] h-[750px] bg-gradient-to-tr from-[#00E054]/15 via-[#FF8000]/15 to-[#40BCF4]/15 rounded-full blur-[180px] pointer-events-none" />
 
       {/* STAGE 1: ORBIT SHOWREEL (ENTRANCE / ORBITING / SLOWING) */}
@@ -394,17 +423,10 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
 
             {/* SMOOTH ORBIT RING DIRECTLY FED BY SHARED MOVIES */}
             <motion.div
-              animate={{
-                rotate: phase === "slowing" ? [0, 720] : [0, 360],
-              }}
-              transition={
-                phase === "slowing"
-                  ? { duration: 2.0, ease: "easeOut" }
-                  : { repeat: Infinity, duration: 10, ease: "linear" }
-              }
               style={{
                 width: radius * 2,
                 height: radius * 2,
+                rotate: orbitRotation,
               }}
               className="relative flex items-center justify-center pointer-events-none"
             >
@@ -434,14 +456,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                   >
                     {/* Counter-rotate card so posters remain upright while ring spins */}
                     <motion.div
-                      animate={{
-                        rotate: phase === "slowing" ? [0, -720] : [0, -360],
-                      }}
-                      transition={
-                        phase === "slowing"
-                          ? { duration: 2.0, ease: "easeOut" }
-                          : { repeat: Infinity, duration: 10, ease: "linear" }
-                      }
+                      style={{ rotate: counterRotation }}
                       className="w-16 h-24 sm:w-24 sm:h-36 md:w-[118px] md:h-44 rounded-lg sm:rounded-xl overflow-hidden border-2 border-[#2C3440] shadow-2xl bg-[#1B2228] pointer-events-auto"
                     >
                       <motion.div
@@ -578,7 +593,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                       className="w-full flex flex-col items-center space-y-2.5"
                     >
                       {/* Badge: 🔥 HOT TAKES */}
-                      <div className="flex items-center space-x-1.5 bg-orange-500/20 text-orange-400 border border-orange-500/40 px-3.5 py-1 rounded-full text-[11px] font-bold tracking-wider shadow-md">
+                      <div className="flex items-center space-x-1.5 bg-[#FF8000]/15 text-[#FF8000] border border-[#FF8000]/40 px-3.5 py-1 rounded-full text-[11px] font-bold tracking-wider shadow-md">
                         <span>{t.hotTakesBadge}</span>
                       </div>
 
@@ -602,6 +617,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
                 className="flex justify-center w-full pt-2"
               >
                 <button
+                  type="button"
                   onClick={onComplete}
                   className="bg-[#00E054] hover:bg-[#00c549] text-black font-bold text-sm px-8 py-3.5 rounded-xl transition-all duration-200 shadow-[0_0_20px_rgba(0,224,84,0.4)] flex items-center space-x-2 group cursor-pointer"
                 >
@@ -644,6 +660,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
               </motion.div>
 
               <motion.button
+                type="button"
                 initial={{ opacity: 0, y: 15 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.35 }}

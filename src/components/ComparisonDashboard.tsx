@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Clapperboard,
   Star,
+  AlertCircle,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { LetterboxdStars } from "./LetterboxdStars";
@@ -58,6 +59,7 @@ interface SortOptionConfig {
 
 interface SortGroupConfig {
   category: string;
+  accentColor?: "green" | "blue";
   options: SortOptionConfig[];
 }
 
@@ -79,9 +81,9 @@ const PosterImage: React.FC<{
   if (failed || isPlaceholder) {
     return (
       <div
-        className={`bg-gradient-to-br from-[#1E262F] via-[#141A1F] to-[#0E1317] border border-[#2C3440]/60 flex flex-col items-center justify-center p-2 text-center select-none w-full h-full relative overflow-hidden group ${className}`}
+        className={`bg-gradient-to-br from-[#242C34] via-[#1B2228] to-[#14181C] border border-[#2C3440]/60 flex flex-col items-center justify-center p-2 text-center select-none w-full h-full relative overflow-hidden group ${className}`}
       >
-        <div className="absolute inset-0 bg-radial from-[#00E054]/5 to-transparent pointer-events-none" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(0,224,84,0.06)_0%,transparent_70%)] pointer-events-none" />
         <Film className="w-5 h-5 text-[#00E054]/70 mb-1 shrink-0 transition-transform group-hover:scale-110" />
         <span className="text-[9px] font-bold text-white/90 leading-tight line-clamp-2 px-0.5">
           {alt}
@@ -171,6 +173,7 @@ function getSortGroups(
     },
     {
       category: d.sortUserRatingCategory(user1Name),
+      accentColor: "green",
       options: [
         {
           id: "user1_high",
@@ -188,6 +191,7 @@ function getSortGroups(
     },
     {
       category: d.sortUserRatingCategory(user2Name),
+      accentColor: "blue",
       options: [
         {
           id: "user2_high",
@@ -336,10 +340,10 @@ const UnifyingPersonCard: React.FC<{
             longPressTriggeredRef.current = false;
           }
         }}
-        className={`relative bg-gradient-to-br from-[#40BCF4]/[0.05] via-[#14191F]/95 to-[#14191F] border rounded-xl py-2.5 px-3.5 sm:py-3 sm:px-4 flex flex-col justify-center space-y-1.5 text-center sm:text-left transition-all shadow-md group/card cursor-pointer block select-none ${
+        className={`relative bg-gradient-to-br from-[#40BCF4]/[0.05] via-[#14181C]/95 to-[#14181C] border rounded-xl py-2.5 px-3.5 sm:py-3 sm:px-4 flex flex-col justify-center space-y-1.5 text-center sm:text-left transition-all shadow-md group/card cursor-pointer block select-none ${
           isOpen
             ? "border-[#40BCF4] shadow-[0_0_22px_rgba(64,188,244,0.2)]"
-            : "border-[#2A3441] hover:border-[#40BCF4]/55 hover:shadow-[0_0_16px_rgba(64,188,244,0.12)]"
+            : "border-[#2C3440] hover:border-[#40BCF4]/55 hover:shadow-[0_0_16px_rgba(64,188,244,0.12)]"
         }`}
         title={d.personOnLetterboxd(person.name)}
       >
@@ -394,7 +398,7 @@ const UnifyingPersonCard: React.FC<{
               <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#40BCF4]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(64,188,244,0.3)] rounded-xl p-2.5 sm:p-3 text-left">
                 <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[#2C3440]/80">
                   <span className="text-[10px] font-bold text-[#40BCF4] uppercase tracking-wider flex items-center gap-1.5">
-                    <RoleIcon className="w-3 h-3 shrink-0" />
+                    <Film className="w-3 h-3 shrink-0" />
                     <span>{d.personTooltipSharedFilms(person.filmTitles.length)}</span>
                   </span>
                   <span className="text-[9px] text-[#9AB0C6]/70 font-medium">
@@ -437,6 +441,8 @@ export const ComparisonDashboard = ({
   const { language } = useLanguage();
   const d = DASHBOARD_TRANSLATIONS[language];
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [isShareUnavailableOpen, setIsShareUnavailableOpen] = useState(false);
+  const shareBtnWrapperRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState<"all" | "favorites" | "hottakes">("all");
   const [sortBy, setSortBy] = useState<SortOption>("combined");
   const [isSortOpen, setIsSortOpen] = useState(false);
@@ -485,6 +491,33 @@ export const ComparisonDashboard = ({
   const favoritesFiltered = [...result.sharedMovies]
     .filter((m) => m.user1Rating !== null && m.user2Rating !== null && m.ratingDiff <= 1.5)
     .sort((a, b) => b.averageRating - a.averageRating);
+
+  const isShareUnavailable = favoritesFiltered.length === 0 && hotTakesFiltered.length === 0;
+
+  useEffect(() => {
+    setIsShareUnavailableOpen(false);
+  }, [result]);
+
+  useEffect(() => {
+    if (!isShareUnavailableOpen) return;
+    const handleOutsidePointerDown = (e: PointerEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (shareBtnWrapperRef.current && target && !shareBtnWrapperRef.current.contains(target)) {
+        setIsShareUnavailableOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsShareUnavailableOpen(false);
+    };
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    document.addEventListener("touchstart", handleOutsidePointerDown, true);
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown, true);
+      document.removeEventListener("touchstart", handleOutsidePointerDown, true);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [isShareUnavailableOpen]);
 
   const [deckPageIndex, setDeckPageIndex] = useState(0);
 
@@ -604,22 +637,32 @@ export const ComparisonDashboard = ({
     (i) => typeof i.memberRating === "number" && !isNaN(i.memberRating) && i.memberRating > 0
   );
 
-  const finalUser1Avg =
+  const finalUser1Avg: number | null =
     user1RatedShared.length > 0
       ? user1RatedShared.reduce((acc, m) => acc + Number(m.user1Rating), 0) / user1RatedShared.length
       : user1ArchiveRated.length > 0
       ? user1ArchiveRated.reduce((acc, i) => acc + Number(i.memberRating), 0) / user1ArchiveRated.length
-      : 3.5;
+      : null;
 
-  const finalUser2Avg =
+  const finalUser2Avg: number | null =
     user2RatedShared.length > 0
       ? user2RatedShared.reduce((acc, m) => acc + Number(m.user2Rating), 0) / user2RatedShared.length
       : user2ArchiveRated.length > 0
       ? user2ArchiveRated.reduce((acc, i) => acc + Number(i.memberRating), 0) / user2ArchiveRated.length
-      : 3.5;
+      : null;
 
-  const getCriticPersona = (avg: number) => {
-    if (avg < 2.3) {
+  const getCriticPersona = (avg: number | null) => {
+    if (avg === null) {
+      return {
+        title: d.generosityNoRatingsYet,
+        desc: "",
+        color: "#9AB0C6",
+        bgColor: "bg-[#2C3440]/40",
+        borderColor: "border-[#2C3440]",
+        textColor: "text-[#9AB0C6]",
+        emoji: "🎬",
+      };
+    } else if (avg < 2.3) {
       return {
         title: d.personaStarNemesisTitle,
         desc: d.personaStarNemesisDesc,
@@ -662,22 +705,28 @@ export const ComparisonDashboard = ({
     }
   };
 
-  const user1DisplayAvg = Number(finalUser1Avg.toFixed(1));
-  const user2DisplayAvg = Number(finalUser2Avg.toFixed(1));
-  const generosityDiff = Number(Math.abs(user1DisplayAvg - user2DisplayAvg).toFixed(1));
+  const user1DisplayAvg = finalUser1Avg !== null ? Number(finalUser1Avg.toFixed(1)) : null;
+  const user2DisplayAvg = finalUser2Avg !== null ? Number(finalUser2Avg.toFixed(1)) : null;
+  const hasBothGenerosityAvgs = user1DisplayAvg !== null && user2DisplayAvg !== null;
+  const generosityDiff = hasBothGenerosityAvgs
+    ? Number(Math.abs(user1DisplayAvg - user2DisplayAvg).toFixed(1))
+    : 0;
 
   const persona1 = getCriticPersona(user1DisplayAvg);
   const persona2 = getCriticPersona(user2DisplayAvg);
 
-  const totalGenerosity = (user1DisplayAvg + user2DisplayAvg) || 1;
-  const user1GenerosityPct = Math.round((user1DisplayAvg / totalGenerosity) * 100);
-  const user2GenerosityPct = 100 - user1GenerosityPct;
+  const totalGenerosity = hasBothGenerosityAvgs ? (user1DisplayAvg + user2DisplayAvg) || 1 : 1;
+  const user1GenerosityPct = hasBothGenerosityAvgs
+    ? Math.round((user1DisplayAvg / totalGenerosity) * 100)
+    : 50;
+  const user2GenerosityPct = hasBothGenerosityAvgs ? 100 - user1GenerosityPct : 50;
 
   // [o1] 3. SLAYT (CINEMA SYNERGY: CAST & CREW) HESAPLAMALARI
   const cinemaSynergy = useMemo(() => {
+    if (result.isGenreMatchFallback) return computeCinemaSynergy([]);
     if (result.cinemaSynergy) return result.cinemaSynergy;
     return computeCinemaSynergy(result.sharedMovies);
-  }, [result.cinemaSynergy, result.sharedMovies]);
+  }, [result.isGenreMatchFallback, result.cinemaSynergy, result.sharedMovies]);
 
   // Top Agreed (Tie Detection)
   const ratedShared = result.sharedMovies.filter(
@@ -736,13 +785,8 @@ export const ComparisonDashboard = ({
   const startTiedNum = safePageIndex * 3 + 1;
   const endTiedNum = Math.min((safePageIndex + 1) * 3, totalTied);
 
-  // Hot Takes (Tie Detection - Peak Rating Difference)
-  const hotTakesCandidatesPool =
-    ratedShared.length > 0
-      ? ratedShared
-      : (result.hotTakes && result.hotTakes.length > 0)
-      ? result.hotTakes
-      : result.sharedMovies;
+  // Hot Takes (Tie Detection - Peak Rating Difference; never use unshared fallback recommendations)
+  const hotTakesCandidatesPool = result.isGenreMatchFallback ? [] : ratedShared;
 
   const maxHotTakeDiff =
     hotTakesCandidatesPool.length > 0
@@ -1008,17 +1052,63 @@ export const ComparisonDashboard = ({
           </div>
 
           <div className="flex items-center space-x-2.5 sm:space-x-3">
-            <motion.button
-              type="button"
-              onClick={() => setIsShareModalOpen(true)}
-              whileHover={{ scale: 1.03, y: -1 }}
-              whileTap={{ scale: 0.94, y: 1 }}
-              transition={{ type: "spring", stiffness: 500, damping: 25 }}
-              className="flex items-center space-x-2 bg-[#FF8000] hover:bg-[#e67300] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
-            >
-              <Share2 className="w-4 h-4 text-black transition-transform duration-200 group-hover:scale-110 shrink-0" />
-              <span>{d.shareMatch}</span>
-            </motion.button>
+            <div ref={shareBtnWrapperRef} className="relative">
+              <motion.button
+                type="button"
+                onClick={() => {
+                  if (isShareUnavailable) {
+                    setIsShareUnavailableOpen((prev) => !prev);
+                  } else {
+                    setIsShareModalOpen(true);
+                  }
+                }}
+                whileHover={{ scale: 1.03, y: -1 }}
+                whileTap={{ scale: 0.94, y: 1 }}
+                transition={{ type: "spring", stiffness: 500, damping: 25 }}
+                className={
+                  isShareUnavailable
+                    ? `flex items-center space-x-2 bg-[#FF8000]/15 hover:bg-[#FF8000]/25 text-[#FF8000] border ${
+                        isShareUnavailableOpen
+                          ? "border-[#FF8000] shadow-[0_0_20px_rgba(255,128,0,0.28)]"
+                          : "border-[#FF8000]/45"
+                      } font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap`
+                    : "flex items-center space-x-2 bg-[#FF8000] hover:bg-[#e67300] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
+                }
+              >
+                <Share2
+                  className={`w-4 h-4 transition-transform duration-200 group-hover:scale-110 shrink-0 ${
+                    isShareUnavailable ? "text-[#FF8000]" : "text-black"
+                  }`}
+                />
+                <span>{isShareUnavailable ? d.shareMatchUnavailable : d.shareMatch}</span>
+              </motion.button>
+
+              <AnimatePresence>
+                {isShareUnavailable && isShareUnavailableOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                    transition={{ duration: 0.18, ease: "easeOut" }}
+                    className="absolute top-[calc(100%+10px)] left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0 z-[100] w-[min(300px,calc(100vw-2rem))]"
+                  >
+                    <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#FF8000]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(255,128,0,0.25)] rounded-xl p-3 text-left">
+                      <div className="flex items-center space-x-1.5 pb-1.5 mb-1.5 border-b border-[#2C3440]/80">
+                        <AlertCircle className="w-3.5 h-3.5 text-[#FF8000] shrink-0" />
+                        <span className="text-[10px] font-bold text-[#FF8000] uppercase tracking-wider">
+                          {d.shareUnavailableTitle}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#9AB0C6] leading-relaxed">
+                        {d.shareUnavailableDesc}
+                      </p>
+                      {/* Arrow caret pointing up to the button */}
+                      <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 sm:left-auto sm:right-8 sm:translate-x-0 w-3 h-3 rotate-45 bg-[#1B2228] border-t border-l border-[#FF8000]/70 pointer-events-none" />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
             <motion.button
               type="button"
@@ -1039,7 +1129,7 @@ export const ComparisonDashboard = ({
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
-          className="relative bg-gradient-to-r from-[#1B2228] via-[#242C34] to-[#1B2228] border border-[#2C3440] rounded-2xl px-4 sm:px-14 md:px-18 py-5 pb-10 shadow-2xl h-[380px] md:h-[242px] flex flex-col justify-center select-none group/banner"
+          className="relative bg-gradient-to-r from-[#1B2228] via-[#242C34] to-[#1B2228] border border-[#2C3440] rounded-2xl px-4 sm:px-14 md:px-18 py-5 pb-10 shadow-2xl min-h-[380px] md:min-h-[242px] flex flex-col justify-center select-none group/banner"
         >
           {/* Subtle Ambient Background Glow */}
           <div className="absolute inset-0 rounded-2xl overflow-hidden pointer-events-none">
@@ -1215,8 +1305,14 @@ export const ComparisonDashboard = ({
                           {result.user1.displayName}
                         </span>
                         <div className="whitespace-nowrap inline-flex items-center gap-1 text-sm sm:text-base font-black text-[#00E054] leading-tight">
-                          <span>{user1DisplayAvg.toFixed(1)}</span>
-                          <span className="text-xs sm:text-sm">★</span>
+                          {user1DisplayAvg !== null ? (
+                            <>
+                              <span>{user1DisplayAvg.toFixed(1)}</span>
+                              <span className="text-xs sm:text-sm">★</span>
+                            </>
+                          ) : (
+                            <span className="text-[#9AB0C6]">—</span>
+                          )}
                         </div>
                         <div>
                           <div className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${persona1.bgColor} ${persona1.borderColor} ${persona1.textColor}`}>
@@ -1229,29 +1325,41 @@ export const ComparisonDashboard = ({
                     {/* Orta Progress / Kıyaslama Barı */}
                     <div className="w-full md:w-48 lg:w-52 flex flex-col items-center justify-center space-y-1.5 px-2">
                       <div className="flex justify-between w-full text-[10px] font-bold text-[#9AB0C6]">
-                        <span className="text-[#00E054] font-semibold">{user1GenerosityPct}%</span>
+                        <span className="text-[#00E054] font-semibold">
+                          {hasBothGenerosityAvgs ? `${user1GenerosityPct}%` : "—"}
+                        </span>
                         <span className="text-[#9AB0C6] uppercase tracking-wider text-[9px]">{d.ratingBalance}</span>
-                        <span className="text-[#40BCF4] font-semibold">{user2GenerosityPct}%</span>
+                        <span className="text-[#40BCF4] font-semibold">
+                          {hasBothGenerosityAvgs ? `${user2GenerosityPct}%` : "—"}
+                        </span>
                       </div>
 
                       {/* İki taraflı Bar */}
                       <div className="w-full h-2.5 bg-[#14181C] border border-[#2C3440] rounded-full overflow-hidden flex p-0.5 shadow-inner">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${user1GenerosityPct}%` }}
-                          transition={{ duration: 0.6, ease: "easeOut" }}
-                          className="h-full bg-gradient-to-r from-[#00E054]/70 to-[#00E054] rounded-l-full"
-                        />
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${user2GenerosityPct}%` }}
-                          transition={{ duration: 0.6, ease: "easeOut" }}
-                          className="h-full bg-gradient-to-l from-[#40BCF4]/70 to-[#40BCF4] rounded-r-full"
-                        />
+                        {hasBothGenerosityAvgs ? (
+                          <>
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${user1GenerosityPct}%` }}
+                              transition={{ duration: 0.6, ease: "easeOut" }}
+                              className="h-full bg-gradient-to-r from-[#00E054]/70 to-[#00E054] rounded-l-full"
+                            />
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${user2GenerosityPct}%` }}
+                              transition={{ duration: 0.6, ease: "easeOut" }}
+                              className="h-full bg-gradient-to-l from-[#40BCF4]/70 to-[#40BCF4] rounded-r-full"
+                            />
+                          </>
+                        ) : (
+                          <div className="w-full h-full bg-[#2C3440]/60 rounded-full" />
+                        )}
                       </div>
 
                       <span className="text-[11px] font-medium text-[#9AB0C6] text-center">
-                        {generosityDiff < 0.1
+                        {!hasBothGenerosityAvgs
+                          ? d.generosityNeedBothRatings
+                          : generosityDiff < 0.1
                           ? d.generosityBalanced
                           : user1DisplayAvg > user2DisplayAvg
                           ? d.generosityMore(result.user1.displayName, generosityDiff.toFixed(1))
@@ -1267,8 +1375,14 @@ export const ComparisonDashboard = ({
                         </span>
                         <div className="flex justify-end">
                           <div className="whitespace-nowrap inline-flex items-center gap-1 text-sm sm:text-base font-black text-[#40BCF4] leading-tight">
-                            <span>{user2DisplayAvg.toFixed(1)}</span>
-                            <span className="text-xs sm:text-sm">★</span>
+                            {user2DisplayAvg !== null ? (
+                              <>
+                                <span>{user2DisplayAvg.toFixed(1)}</span>
+                                <span className="text-xs sm:text-sm">★</span>
+                              </>
+                            ) : (
+                              <span className="text-[#9AB0C6]">—</span>
+                            )}
                           </div>
                         </div>
                         <div className="flex justify-end">
@@ -1329,7 +1443,7 @@ export const ComparisonDashboard = ({
                         sharedMovies={result.sharedMovies}
                       />
                     ) : (
-                      <div className="bg-gradient-to-br from-[#40BCF4]/[0.03] via-[#14191F]/95 to-[#14191F] border border-[#2A3441] rounded-xl py-2 px-3.5 sm:py-2.5 sm:px-4 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md">
+                      <div className="bg-gradient-to-br from-[#40BCF4]/[0.03] via-[#14181C]/95 to-[#14181C] border border-[#2C3440] rounded-xl py-2 px-3.5 sm:py-2.5 sm:px-4 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md">
                         <div className="flex items-center justify-center sm:justify-start">
                           <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-[#40BCF4]/10 border border-[#40BCF4]/25 text-[#40BCF4] tracking-wider uppercase">
                             <Clapperboard className="w-3 h-3 shrink-0" />
@@ -1337,13 +1451,10 @@ export const ComparisonDashboard = ({
                           </div>
                         </div>
 
-                        <div className="py-1 space-y-0.5">
+                        <div className="py-1">
                           <div className="text-xs sm:text-sm font-bold text-[#9AB0C6]">
                             {d.noDirectorYetTitle}
                           </div>
-                          <p className="text-[10px] sm:text-[11px] text-[#9AB0C6]/70 truncate">
-                            {d.noDirectorYetDesc}
-                          </p>
                         </div>
                       </div>
                     )}
@@ -1356,7 +1467,7 @@ export const ComparisonDashboard = ({
                         sharedMovies={result.sharedMovies}
                       />
                     ) : (
-                      <div className="bg-gradient-to-br from-[#40BCF4]/[0.03] via-[#14191F]/95 to-[#14191F] border border-[#2A3441] rounded-xl py-2 px-3.5 sm:py-2.5 sm:px-4 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md">
+                      <div className="bg-gradient-to-br from-[#40BCF4]/[0.03] via-[#14181C]/95 to-[#14181C] border border-[#2C3440] rounded-xl py-2 px-3.5 sm:py-2.5 sm:px-4 flex flex-col justify-center space-y-1 text-center sm:text-left transition-all shadow-md">
                         <div className="flex items-center justify-center sm:justify-start">
                           <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[8.5px] sm:text-[9.5px] font-bold bg-[#40BCF4]/10 border border-[#40BCF4]/25 text-[#40BCF4] tracking-wider uppercase">
                             <Star className="w-3 h-3 shrink-0" />
@@ -1364,13 +1475,10 @@ export const ComparisonDashboard = ({
                           </div>
                         </div>
 
-                        <div className="py-1 space-y-0.5">
+                        <div className="py-1">
                           <div className="text-xs sm:text-sm font-bold text-[#9AB0C6]">
                             {d.noActorYetTitle}
                           </div>
-                          <p className="text-[10px] sm:text-[11px] text-[#9AB0C6]/70 truncate">
-                            {d.noActorYetDesc}
-                          </p>
                         </div>
                       </div>
                     )}
@@ -1431,30 +1539,29 @@ export const ComparisonDashboard = ({
           </div>
         </div>
 
-        {/* Spotlight Carousel Hero Card (Slide 0: Top Agreed, Slide 1: Hot Takes) */}
-        {result.topMatch ? (
+        {/* Spotlight Carousel Hero Card (Slide 0: Top Agreed / Parallel, Slide 1: Hot Takes, Slide 2: Watchlist Roulette) */}
+        <div
+          onTouchStart={handleSpotlightTouchStart}
+          onTouchMove={handleSpotlightTouchMove}
+          onTouchEnd={handleSpotlightTouchEnd}
+          className={`relative bg-gradient-to-r from-[#1B2228] via-[#242C34] to-[#1B2228] border ${
+            spotlightSlide === 0
+              ? "border-[#00E054]/40"
+              : spotlightSlide === 1
+              ? "border-[#FF8000]/40"
+              : "border-[#40BCF4]/40"
+          } rounded-2xl px-4 sm:px-14 md:px-16 py-5 sm:py-7 pb-10 sm:pb-9 shadow-xl overflow-hidden min-h-[416px] sm:min-h-[250px] flex flex-col justify-center select-none group/spotlight transition-colors duration-300`}
+        >
+          {/* Ambient Background Glow */}
           <div
-            onTouchStart={handleSpotlightTouchStart}
-            onTouchMove={handleSpotlightTouchMove}
-            onTouchEnd={handleSpotlightTouchEnd}
-            className={`relative bg-gradient-to-r from-[#1B2228] via-[#242C34] to-[#1B2228] border ${
+            className={`absolute top-0 right-0 w-80 h-80 rounded-full blur-3xl pointer-events-none transition-colors duration-300 ${
               spotlightSlide === 0
-                ? "border-[#00E054]/40"
+                ? "bg-[#00E054]/5"
                 : spotlightSlide === 1
-                ? "border-[#FF8000]/40"
-                : "border-[#40BCF4]/40"
-            } rounded-2xl px-4 sm:px-14 md:px-16 py-5 sm:py-7 pb-10 sm:pb-9 shadow-xl overflow-hidden h-[416px] sm:h-[250px] flex flex-col justify-center select-none group/spotlight transition-colors duration-300`}
-          >
-            {/* Ambient Background Glow */}
-            <div
-              className={`absolute top-0 right-0 w-80 h-80 rounded-full blur-3xl pointer-events-none transition-colors duration-300 ${
-                spotlightSlide === 0
-                  ? "bg-[#00E054]/5"
-                  : spotlightSlide === 1
-                  ? "bg-[#FF8000]/10"
-                  : "bg-[#40BCF4]/10"
-              }`}
-            />
+                ? "bg-[#FF8000]/10"
+                : "bg-[#40BCF4]/10"
+            }`}
+          />
 
             {/* Gezinme Okları (Desktop side arrows; mobile uses swipe + bottom mini arrows) */}
             <button
@@ -1493,15 +1600,16 @@ export const ComparisonDashboard = ({
             <div className="w-full relative z-10">
               <AnimatePresence mode="wait" initial={false}>
                 {spotlightSlide === 0 ? (
-                  /* 1. SLAYT (TOP AGREED / MUTUAL FAVORITES) */
-                  <motion.div
-                    key="spotlight-top-agreed"
-                    initial={{ opacity: 0, x: -16 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 16 }}
-                    transition={{ duration: 0.28, ease: "easeInOut" }}
-                    className="w-full flex flex-col sm:flex-row items-center space-y-4 sm:space-y-0 sm:space-x-8"
-                  >
+                  result.topMatch ? (
+                    /* 1. SLAYT (TOP AGREED / MUTUAL FAVORITES) */
+                    <motion.div
+                      key="spotlight-top-agreed"
+                      initial={{ opacity: 0, x: -16 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 16 }}
+                      transition={{ duration: 0.28, ease: "easeInOut" }}
+                      className="w-full flex flex-col sm:flex-row items-center space-y-4 sm:space-y-0 sm:space-x-8"
+                    >
                     {/* Posters: Fixed arrow-spacer + deck slot so text column X never shifts */}
                     {isTied ? (
                       <div className="flex items-center shrink-0 space-x-3 sm:space-x-2">
@@ -1671,6 +1779,40 @@ export const ComparisonDashboard = ({
                       )}
                     </div>
                   </motion.div>
+                  ) : (
+                    <motion.div
+                      key="spotlight-parallel-universes"
+                      initial={{ opacity: 0, x: -16 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={{ opacity: 0, x: 16 }}
+                      transition={{ duration: 0.28, ease: "easeInOut" }}
+                      className="flex flex-col sm:flex-row items-center space-y-4 sm:space-y-0 sm:space-x-6 text-center sm:text-left py-2"
+                    >
+                      <div className="w-20 h-20 shrink-0 rounded-2xl bg-[#14181C] border border-[#00E054]/50 flex items-center justify-center text-4xl shadow-xl">
+                        ☯️
+                      </div>
+
+                      <div className="flex-1 space-y-2">
+                        <div className="flex items-center justify-center sm:justify-start space-x-2">
+                          <span className="bg-[#00E054] text-black text-[10px] font-black tracking-widest uppercase px-2.5 py-0.5 rounded-full">
+                            {d.parallelBannerBadge}
+                          </span>
+                        </div>
+
+                        <h3 className="text-xl sm:text-2xl font-black text-white">
+                          {d.parallelBannerTitle}
+                        </h3>
+
+                        <p className="text-xs sm:text-sm text-[#9AB0C6] max-w-xl">
+                          {d.parallelBannerBeforeU1}{" "}
+                          <span className="text-[#00E054] font-semibold">{result.user1.displayName}</span>{" "}
+                          {d.parallelBannerBetweenUsers}{" "}
+                          <span className="text-[#40BCF4] font-semibold">{result.user2.displayName}</span>
+                          {d.parallelBannerAfterU2}
+                        </p>
+                      </div>
+                    </motion.div>
+                  )
                 ) : spotlightSlide === 1 ? (
                   /* 2. SLAYT (HOT TAKES / BIGGEST DISAGREEMENTS) */
                   <motion.div
@@ -2285,37 +2427,6 @@ export const ComparisonDashboard = ({
               </button>
             </div>
           </div>
-        ) : (
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="bg-gradient-to-r from-[#1B2228] via-[#242C34] to-[#1B2228] border border-[#FF8000]/40 rounded-2xl p-6 shadow-xl relative overflow-hidden group"
-          >
-            <div className="absolute top-0 right-0 w-64 h-64 bg-[#FF8000]/10 rounded-full blur-3xl pointer-events-none" />
-
-            <div className="flex flex-col sm:flex-row items-center space-y-4 sm:space-y-0 sm:space-x-6 z-10 relative text-center sm:text-left">
-              <div className="w-20 h-20 shrink-0 rounded-2xl bg-[#14181C] border border-[#FF8000]/50 flex items-center justify-center text-4xl shadow-xl">
-                ☯️
-              </div>
-
-              <div className="flex-1 space-y-2">
-                <div className="flex items-center justify-center sm:justify-start space-x-2">
-                  <span className="bg-[#FF8000] text-black text-[10px] font-black tracking-widest uppercase px-2.5 py-0.5 rounded-full">
-                    {d.parallelBannerBadge}
-                  </span>
-                </div>
-
-                <h3 className="text-xl sm:text-2xl font-black text-white">
-                  {d.parallelBannerTitle}
-                </h3>
-
-                <p className="text-xs sm:text-sm text-[#9AB0C6] max-w-xl">
-                  {d.parallelBannerBeforeU1} <span className="text-[#00E054] font-semibold">{result.user1.displayName}</span> {d.parallelBannerBetweenUsers} <span className="text-[#40BCF4] font-semibold">{result.user2.displayName}</span>{d.parallelBannerAfterU2}
-                </p>
-              </div>
-            </div>
-          </motion.div>
-        )}
 
         {/* Filter Tabs & Search / Sort Controls Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-[#2C3440] pb-3 gap-2.5 sm:gap-3">
@@ -2325,7 +2436,9 @@ export const ComparisonDashboard = ({
               {
                 id: "all" as const,
                 icon: Film,
-                label: d.tabAllShared(result.sharedMovies.length),
+                label: result.isGenreMatchFallback
+                  ? d.tabRecommendedPicks(result.sharedMovies.length)
+                  : d.tabAllShared(result.sharedMovies.length),
                 activeTextClass: "text-white",
               },
               {
@@ -2377,7 +2490,7 @@ export const ComparisonDashboard = ({
               <button
                 type="button"
                 onClick={() => setIsSortOpen(!isSortOpen)}
-                className="flex items-center space-x-1.5 text-xs font-semibold text-[#9AB0C6] hover:text-white transition-colors cursor-pointer px-3 py-1.5 rounded-lg bg-[#1B2228] border border-[#2C3440] hover:border-[#384454] shadow-sm"
+                className="flex items-center space-x-1.5 text-xs font-semibold text-[#9AB0C6] hover:text-white transition-colors cursor-pointer px-3 py-1.5 rounded-lg bg-[#1B2228] border border-[#2C3440] hover:border-[#9AB0C6]/40 shadow-sm"
               >
                 <span className="text-[#9AB0C6] font-normal uppercase tracking-wider text-[11px]">{d.sortPrefix}</span>
                 <span className="text-white font-bold">
@@ -2392,37 +2505,50 @@ export const ComparisonDashboard = ({
                     className="fixed inset-0 z-40"
                     onClick={() => setIsSortOpen(false)}
                   />
-                  <div className="absolute right-0 top-full mt-2 z-50 bg-[#1F2730] border border-[#384454] rounded-xl shadow-2xl py-2 w-60 sm:w-64 max-w-[calc(100vw-2rem)] text-xs text-white max-h-[70dvh] sm:max-h-96 overflow-y-auto">
-                    {sortGroups.map((group, gIdx) => (
-                      <div key={gIdx} className="mb-2 last:mb-0">
-                        <div className="px-4 py-1 text-[11px] font-bold text-[#9AB0C6] tracking-wider uppercase border-b border-[#2C3440]/60 mb-1">
-                          {group.category}
+                  <div className="absolute right-0 top-full mt-2 z-50 bg-[#1B2228] border border-[#2C3440] rounded-xl shadow-2xl py-2 w-60 sm:w-64 max-w-[calc(100vw-2rem)] text-xs text-white max-h-[70dvh] sm:max-h-96 overflow-y-auto">
+                    {sortGroups.map((group, gIdx) => {
+                      const headerColorClass =
+                        group.accentColor === "green"
+                          ? "text-[#00E054]"
+                          : group.accentColor === "blue"
+                          ? "text-[#40BCF4]"
+                          : "text-[#9AB0C6]";
+                      const checkColorClass =
+                        group.accentColor === "blue" ? "text-[#40BCF4]" : "text-[#00E054]";
+
+                      return (
+                        <div key={gIdx} className="mb-2 last:mb-0">
+                          <div
+                            className={`px-4 py-1 text-[11px] font-bold ${headerColorClass} tracking-wider uppercase border-b border-[#2C3440]/60 mb-1`}
+                          >
+                            {group.category}
+                          </div>
+                          {group.options.map((opt) => {
+                            const isSelected = opt.id === sortBy;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setSortBy(opt.id);
+                                  setIsSortOpen(false);
+                                }}
+                                className={`w-full text-left px-4 py-1.5 flex items-center space-x-2 transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? "bg-[#2C3440] text-white font-bold"
+                                    : "text-[#9AB0C6] hover:bg-[#1B2228] hover:text-white"
+                                }`}
+                              >
+                                <span className="w-4 flex items-center justify-center shrink-0">
+                                  {isSelected && <Check className={`w-3.5 h-3.5 ${checkColorClass}`} />}
+                                </span>
+                                <span>{opt.label}</span>
+                              </button>
+                            );
+                          })}
                         </div>
-                        {group.options.map((opt) => {
-                          const isSelected = opt.id === sortBy;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                setSortBy(opt.id);
-                                setIsSortOpen(false);
-                              }}
-                              className={`w-full text-left px-4 py-1.5 flex items-center space-x-2 transition-colors cursor-pointer ${
-                                isSelected
-                                  ? "bg-[#2C3440] text-white font-bold"
-                                  : "text-[#9AB0C6] hover:bg-[#1B2228] hover:text-white"
-                              }`}
-                            >
-                              <span className="w-4 flex items-center justify-center shrink-0">
-                                {isSelected && <Check className="w-3.5 h-3.5 text-[#00E054]" />}
-                              </span>
-                              <span>{opt.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </>
               )}
@@ -2521,7 +2647,7 @@ export const ComparisonDashboard = ({
                           <span className="text-[9px] text-[#9AB0C6] block font-medium truncate max-w-[120px] mb-0.5">
                             @{result.user2.username}
                           </span>
-                          <LetterboxdStars rating={movie.user2Rating} color="#FF8000" size="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" showScoreText />
+                          <LetterboxdStars rating={movie.user2Rating} color="#40BCF4" size="w-2.5 h-2.5 sm:w-3.5 sm:h-3.5" showScoreText />
                         </div>
                       </div>
                     </div>
@@ -2536,6 +2662,7 @@ export const ComparisonDashboard = ({
         {hasMore && (
           <div className="flex justify-center pt-2">
             <button
+              type="button"
               onClick={() => {
                 setHasExpandedFilms(true);
                 setShowScrollTop(true);
@@ -2561,6 +2688,7 @@ export const ComparisonDashboard = ({
       <AnimatePresence>
         {showScrollTop && (
           <motion.button
+            type="button"
             initial={{ opacity: 0, scale: 0.7, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.7, y: 16 }}

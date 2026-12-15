@@ -6,6 +6,7 @@ import { MatchboxdHero } from "@/components/MatchboxdHero";
 import { ShowreelMatch } from "@/components/ShowreelMatch";
 import { ComparisonDashboard } from "@/components/ComparisonDashboard";
 import { ComparisonResult, WatchlistItem } from "@/lib/types";
+import { logComparisonToFirestore } from "@/lib/firebase-logger";
 
 function MatchboxdApp() {
   const searchParams = useSearchParams();
@@ -16,8 +17,6 @@ function MatchboxdApp() {
   const [matchData, setMatchData] = useState<ComparisonResult | null>(null);
   const [prefetchedWatchlist, setPrefetchedWatchlist] = useState<WatchlistItem[] | null>(null);
   const [isWatchlistPrefetching, setIsWatchlistPrefetching] = useState(false);
-  const [user1, setUser1] = useState("");
-  const [user2, setUser2] = useState("");
   const hasAutoStartedRef = useRef(false);
 
   const handleStartMatch = async (u1: string, u2: string) => {
@@ -25,8 +24,6 @@ function MatchboxdApp() {
     setError(null);
     setPrefetchedWatchlist(null);
     setIsWatchlistPrefetching(false);
-    setUser1(u1);
-    setUser2(u2);
 
     // Update query params in the browser URL so it can be copied/shared easily
     if (typeof window !== "undefined") {
@@ -50,6 +47,14 @@ function MatchboxdApp() {
       setMatchData(data);
       setViewState("showreel");
 
+      void logComparisonToFirestore({
+        user1: data.user1.username || u1,
+        user2: data.user2.username || u2,
+        matchScore: data.matchPercentage,
+        sharedFilmCount: data.isGenreMatchFallback ? 0 : data.sharedMovies.length,
+        status: "success",
+      });
+
       // Prefetch watchlist recommendations in the background while Showreel plays
       if (!data.watchlistRecommendations || data.watchlistRecommendations.length === 0) {
         setIsWatchlistPrefetching(true);
@@ -71,6 +76,13 @@ function MatchboxdApp() {
       }
     } catch (err: any) {
       setError(err.message || "Something went wrong. Please check the usernames and try again.");
+      void logComparisonToFirestore({
+        user1: u1,
+        user2: u2,
+        matchScore: 0,
+        sharedFilmCount: 0,
+        status: "error",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -150,7 +162,7 @@ export default function Home() {
     <Suspense
       fallback={
         <main className="min-h-[100dvh] bg-[#14181C] flex items-center justify-center">
-          <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+          <div className="w-8 h-8 border-2 border-[#00E054] border-t-transparent rounded-full animate-spin" />
         </main>
       }
     >

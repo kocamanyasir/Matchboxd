@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import QRCode from "qrcode";
 import { Award, Film, Heart, Flame, Download, Link2, Check, Loader2, X, Share2, ArrowLeftRight } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ComparisonResult, MatchedMovie } from "@/lib/types";
@@ -22,12 +23,18 @@ interface ShareMatchModalProps {
 
 const DEFAULT_AVATAR = "/empty-avatar.webp";
 
+function getDirectPreviewUrl(url: string | undefined): string {
+  if (!url) return DEFAULT_AVATAR;
+  if (url.startsWith("/") || url.startsWith("data:")) return url;
+  return url.includes("ltrbxd.com/resized/avatar/")
+    ? url.replace(/-\d+-\d+-\d+-\d+-crop\./, "-0-1000-0-1000-crop.")
+    : url;
+}
+
 function getCORSFriendlyUrl(url: string | undefined): string {
   if (!url) return DEFAULT_AVATAR;
   if (url.startsWith("/") || url.startsWith("data:")) return url;
-  const upgraded = url.includes("ltrbxd.com/resized/avatar/")
-    ? url.replace(/-\d+-\d+-\d+-\d+-crop\./, "-0-1000-0-1000-crop.")
-    : url;
+  const upgraded = getDirectPreviewUrl(url);
   if (upgraded.includes("ltrbxd.com") || upgraded.includes("tmdb.org")) {
     return `https://wsrv.nl/?url=${encodeURIComponent(upgraded)}&output=png`;
   }
@@ -50,13 +57,18 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
   const [orderedMovies, setOrderedMovies] = useState<MatchedMovie[]>(topAgreedMovies);
   const [hoveredSlotIdx, setHoveredSlotIdx] = useState<number | null>(null);
   const [swappingSlotIndex, setSwappingSlotIndex] = useState<number | null>(null);
-  const [viewportWidth, setViewportWidth] = useState<number>(1024);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({
+    width: 1024,
+    height: 768,
+  });
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    const updateWidth = () => setViewportWidth(window.innerWidth);
-    updateWidth();
-    window.addEventListener("resize", updateWidth);
-    return () => window.removeEventListener("resize", updateWidth);
+    const updateSize = () =>
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    updateSize();
+    window.addEventListener("resize", updateSize);
+    return () => window.removeEventListener("resize", updateSize);
   }, []);
   const [cooldowns, setCooldowns] = useState<{
     download: boolean;
@@ -97,6 +109,48 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
     )}&user2=${encodeURIComponent(result.user2.username)}`;
   }, [result.user1.username, result.user2.username]);
 
+  useEffect(() => {
+    let cancelled = false;
+    QRCode.toDataURL(shareUrl, {
+      width: 160,
+      margin: 1,
+      errorCorrectionLevel: "M",
+      color: {
+        dark: "#11161C",
+        light: "#FFFFFF",
+      },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shareUrl]);
+
+  // Pre-warm CORS-friendly assets in the background before the modal opens
+  // so both modal preview and PNG export feel instant
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const urls = [
+      getCORSFriendlyUrl(result.user1.avatarUrl),
+      getCORSFriendlyUrl(result.user2.avatarUrl),
+      ...orderedMovies.slice(0, 5).map((m) => getCORSFriendlyUrl(m.posterUrl)),
+    ];
+    const seen = new Set<string>();
+    urls.forEach((url) => {
+      if (!url || url === DEFAULT_AVATAR || seen.has(url)) return;
+      seen.add(url);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.referrerPolicy = "no-referrer";
+      img.src = url;
+    });
+  }, [result.user1.avatarUrl, result.user2.avatarUrl, orderedMovies]);
+
   // Close swap picker or modal on Escape key
   useEffect(() => {
     if (!isOpen) return;
@@ -113,13 +167,26 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose, swappingSlotIndex]);
 
-  // Lock background scroll while open
+  // Lock background scroll (both html & body) while open
   useEffect(() => {
     if (!isOpen) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+
+    html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    html.style.overscrollBehavior = "none";
+    body.style.overscrollBehavior = "none";
+
     return () => {
-      document.body.style.overflow = originalOverflow;
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
     };
   }, [isOpen]);
 
@@ -132,6 +199,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
       favoritesCount,
       hotTakesCount,
       language,
+      shareUrl,
     });
   };
 
@@ -260,22 +328,27 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
     });
     setSwappingSlotIndex(null);
   };
-  const isSmallMobile = viewportWidth < 430;
+  const isSmallMobile = viewportSize.width < 430;
+  const isMobileViewport = viewportSize.width < 768;
+  const mobileScale =
+    isMobileViewport && viewportSize.height > 0 && viewportSize.height < 640
+      ? Math.max(0.76, Number(((viewportSize.height - 20) / 600).toFixed(3)))
+      : 1;
   const fanCardWidth = isSmallMobile
     ? fanCount <= 3
-      ? 84
+      ? 72
       : fanCount === 4
-      ? 74
-      : 68
+      ? 64
+      : 58
     : fanCount <= 3
-    ? 100
+    ? 88
     : fanCount === 4
-    ? 90
+    ? 80
     : fanCount === 5
-    ? 82
-    : Math.max(58, Math.round(92 - (fanCount - 3) * 4));
-  const fanCardHeight = Math.round(fanCardWidth * 1.48);
-  const maxFanSpan = isSmallMobile ? Math.max(242, viewportWidth - 108) : 312;
+    ? 74
+    : Math.max(54, Math.round(84 - (fanCount - 3) * 4));
+  const fanCardHeight = Math.round(fanCardWidth * 1.46);
+  const maxFanSpan = isSmallMobile ? Math.max(220, viewportSize.width - 108) : 292;
   const fanOverlap =
     fanCount <= 1
       ? 0
@@ -296,38 +369,30 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-2.5 sm:p-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain">
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] overflow-hidden overscroll-none">
         {/* Backdrop */}
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
           onClick={onClose}
-          className="fixed inset-0 bg-black/80 backdrop-blur-md"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm"
         />
 
-        {/* Modal Wrapper */}
+        {/* Modal Wrapper: Mobile vertical, Desktop horizontal (card center + expanding circle buttons right) */}
         <div
-          className="relative z-10 flex flex-col items-center w-full max-w-[430px] my-auto py-1 sm:py-2"
+          style={mobileScale < 1 ? { transform: `scale(${mobileScale})`, transformOrigin: "center center" } : undefined}
+          className="relative z-10 flex flex-col md:flex-row items-center justify-center gap-2 md:gap-4 w-full max-w-[400px] md:max-w-[460px]"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Close Button */}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.closeModalAria}
-            className="self-end mb-2 p-2 rounded-full bg-[#1B2228]/90 text-white border border-[#2C3440] hover:bg-red-600 hover:border-red-600 transition-colors duration-150 cursor-pointer focus:outline-none"
-          >
-            <X className="w-4 h-4 text-white" />
-          </button>
-
           {/* 9:16 MATCH REPORT CARD */}
           <motion.div
-            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            initial={{ opacity: 0, scale: 0.97, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 12 }}
-            transition={{ duration: 0.2, ease: "easeOut" }}
-            className="relative w-full bg-[#11161C] border border-[#26303D] rounded-[20px] sm:rounded-[24px] p-4 sm:p-5 text-white shadow-2xl overflow-hidden space-y-3 sm:space-y-3.5 select-none"
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
+            className="relative w-full md:w-[400px] shrink-0 bg-[#11161C] border border-[#26303D] rounded-[20px] sm:rounded-[22px] p-3 sm:p-4 text-white shadow-2xl overflow-hidden space-y-2 sm:space-y-3 select-none"
           >
             {/* Subtle Radial Ambient Glows */}
             <div
@@ -358,78 +423,102 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
                 </span>
               </div>
 
-              <div className="text-right leading-tight">
-                <div className="text-[9px] font-semibold tracking-[0.14em] text-[#8FA4B8] uppercase">
-                  {t.reportTitleTop}
+              <div className="flex items-center gap-2">
+                <div className="text-right leading-tight">
+                  <div className="text-[9px] font-semibold tracking-[0.14em] text-[#8FA4B8] uppercase">
+                    {t.reportTitleTop}
+                  </div>
+                  <div className="text-[9px] font-bold tracking-[0.12em] text-[#C8D6E5] uppercase">
+                    {t.reportTitleBottom}
+                  </div>
                 </div>
-                <div className="text-[9px] font-bold tracking-[0.12em] text-[#C8D6E5] uppercase">
-                  {t.reportTitleBottom}
-                </div>
+
+                {/* Mobile Close Button inside Top Bar (0px extra vertical height) */}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={t.closeModalAria}
+                  className="md:hidden w-7 h-7 rounded-full bg-[#1B2228]/90 text-[#C8D6E5] hover:text-white border border-[#2C3440] active:bg-red-600 active:border-red-600 flex items-center justify-center transition-colors duration-150 cursor-pointer focus:outline-none shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
 
             {/* CARD 1: VS AVATARS & SCORE */}
-            <div className="relative z-10 bg-[#171F27] border border-[#2A3542] rounded-2xl px-4 py-5 shadow-inner">
+            <div className="relative z-10 bg-[#171F27] border border-[#2A3542] rounded-2xl px-3 sm:px-3.5 py-2.5 sm:py-4 shadow-inner">
               {/* Avatars + VS Connector */}
               <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-1">
                 {/* User 1 */}
                 <div className="flex flex-col items-center text-center min-w-0">
-                  <div className="w-[74px] h-[74px] sm:w-20 sm:h-20 rounded-full border-2 border-[#00E054] shadow-[0_0_22px_rgba(0,224,84,0.35)] overflow-hidden bg-[#14181C]">
+                  <div className="w-14 h-14 sm:w-[68px] sm:h-[68px] rounded-full border-2 border-[#00E054] shadow-[0_0_20px_rgba(0,224,84,0.35)] overflow-hidden bg-[#14181C]">
                     <img
-                      src={getCORSFriendlyUrl(result.user1.avatarUrl || DEFAULT_AVATAR)}
+                      src={getDirectPreviewUrl(result.user1.avatarUrl || DEFAULT_AVATAR)}
                       alt={result.user1.displayName}
-                      crossOrigin="anonymous"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                       onError={(e) => {
-                        e.currentTarget.src = DEFAULT_AVATAR;
+                        const img = e.currentTarget;
+                        const proxyUrl = getCORSFriendlyUrl(result.user1.avatarUrl);
+                        if (!img.dataset.triedProxy && proxyUrl !== img.src && proxyUrl !== DEFAULT_AVATAR) {
+                          img.dataset.triedProxy = "1";
+                          img.src = proxyUrl;
+                        } else {
+                          img.src = DEFAULT_AVATAR;
+                        }
                       }}
                     />
                   </div>
-                  <span className="mt-2 text-xs sm:text-sm font-bold text-white truncate max-w-[116px]">
+                  <span className="mt-1.5 text-xs sm:text-[13px] font-bold text-white truncate max-w-[116px]">
                     {result.user1.displayName}
                   </span>
-                  <span className="text-[10.5px] text-[#8FA4B8] font-medium truncate max-w-[116px]">
+                  <span className="text-[10px] text-[#8FA4B8] font-medium truncate max-w-[116px]">
                     @{result.user1.username}
                   </span>
                 </div>
 
                 {/* Connector Line + VS */}
-                <div className="flex items-center pt-7 sm:pt-8">
-                  <div className="w-4 sm:w-6 h-[1.5px] bg-gradient-to-r from-[#00E054]/80 to-[#2F3C4B]" />
-                  <div className="w-8 h-8 rounded-full bg-[#222B35] border border-[#384656] flex items-center justify-center text-[11px] font-extrabold text-[#DCE6F2] shadow-md shrink-0">
+                <div className="flex items-center pt-4 sm:pt-6">
+                  <div className="w-4 sm:w-5 h-[1.5px] bg-gradient-to-r from-[#00E054]/80 to-[#2F3C4B]" />
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#222B35] border border-[#384656] flex items-center justify-center text-[10.5px] sm:text-[11px] font-extrabold text-[#DCE6F2] shadow-md shrink-0">
                     VS
                   </div>
-                  <div className="w-4 sm:w-6 h-[1.5px] bg-gradient-to-l from-[#40BCF4]/80 to-[#2F3C4B]" />
+                  <div className="w-4 sm:w-5 h-[1.5px] bg-gradient-to-l from-[#40BCF4]/80 to-[#2F3C4B]" />
                 </div>
 
                 {/* User 2 */}
                 <div className="flex flex-col items-center text-center min-w-0">
-                  <div className="w-[74px] h-[74px] sm:w-20 sm:h-20 rounded-full border-2 border-[#40BCF4] shadow-[0_0_22px_rgba(64,188,244,0.35)] overflow-hidden bg-[#14181C]">
+                  <div className="w-14 h-14 sm:w-[68px] sm:h-[68px] rounded-full border-2 border-[#40BCF4] shadow-[0_0_20px_rgba(64,188,244,0.35)] overflow-hidden bg-[#14181C]">
                     <img
-                      src={getCORSFriendlyUrl(result.user2.avatarUrl || DEFAULT_AVATAR)}
+                      src={getDirectPreviewUrl(result.user2.avatarUrl || DEFAULT_AVATAR)}
                       alt={result.user2.displayName}
-                      crossOrigin="anonymous"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                       onError={(e) => {
-                        e.currentTarget.src = DEFAULT_AVATAR;
+                        const img = e.currentTarget;
+                        const proxyUrl = getCORSFriendlyUrl(result.user2.avatarUrl);
+                        if (!img.dataset.triedProxy && proxyUrl !== img.src && proxyUrl !== DEFAULT_AVATAR) {
+                          img.dataset.triedProxy = "1";
+                          img.src = proxyUrl;
+                        } else {
+                          img.src = DEFAULT_AVATAR;
+                        }
                       }}
                     />
                   </div>
-                  <span className="mt-2 text-xs sm:text-sm font-bold text-white truncate max-w-[116px]">
+                  <span className="mt-1.5 text-xs sm:text-[13px] font-bold text-white truncate max-w-[116px]">
                     {result.user2.displayName}
                   </span>
-                  <span className="text-[10.5px] text-[#8FA4B8] font-medium truncate max-w-[116px]">
+                  <span className="text-[10px] text-[#8FA4B8] font-medium truncate max-w-[116px]">
                     @{result.user2.username}
                   </span>
                 </div>
               </div>
 
               {/* Left: Score & Pill | Right: Match Tier */}
-              <div className="mt-4 sm:mt-5 flex items-center gap-3 sm:gap-4">
-                <div className="flex flex-col items-start shrink-0 space-y-2">
-                  <div className="text-[38px] sm:text-[50px] leading-none font-black text-white tracking-tight">
+              <div className="mt-2.5 sm:mt-3.5 flex items-center gap-3 sm:gap-3.5">
+                <div className="flex flex-col items-start shrink-0 space-y-1.5">
+                  <div className="text-[34px] sm:text-[42px] leading-none font-black text-white tracking-tight">
                     {result.scoreFormatted || `${result.matchPercentage}%`}
                   </div>
 
@@ -464,8 +553,8 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
             </div>
 
             {/* CARD 2: TIED FOR TOP AGREED + FANNED POSTERS */}
-            <div className="relative z-10 bg-[#171F27] border border-[#2A3542] rounded-2xl p-3.5 sm:p-4 shadow-inner">
-              <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="relative z-10 bg-[#171F27] border border-[#2A3542] rounded-2xl p-2.5 sm:p-3.5 shadow-inner">
+              <div className="flex items-center justify-between gap-2 mb-1.5 sm:mb-2">
                 <div className="flex items-center space-x-1.5 min-w-0">
                   <Award className="w-3.5 h-3.5 text-[#00E054] shrink-0" />
                   <span className="text-[11px] font-extrabold tracking-wider text-white uppercase truncate">
@@ -482,7 +571,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
               </div>
 
               {fanPosters.length > 0 ? (
-                <div className="flex items-center justify-center py-3 min-h-[164px] overflow-visible">
+                <div className="flex items-center justify-center py-1.5 sm:py-2 min-h-[116px] sm:min-h-[144px] overflow-visible">
                   <div className="flex items-center justify-center">
                     {fanPosters.map((movie, idx) => {
                       const fanRatio = fanCount <= 1 ? 0 : (idx / (fanCount - 1)) * 2 - 1;
@@ -538,11 +627,18 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
                               }`}
                             >
                               <img
-                                src={getCORSFriendlyUrl(movie.posterUrl)}
+                                src={getDirectPreviewUrl(movie.posterUrl)}
                                 alt={movie.filmTitle}
-                                crossOrigin="anonymous"
                                 referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  const img = e.currentTarget;
+                                  const proxyUrl = getCORSFriendlyUrl(movie.posterUrl);
+                                  if (!img.dataset.triedProxy && proxyUrl !== img.src) {
+                                    img.dataset.triedProxy = "1";
+                                    img.src = proxyUrl;
+                                  }
+                                }}
                               />
 
                               {canSwap && (
@@ -584,7 +680,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
 
             {/* ROW 3: 3 COMPACT STAT PILLS (Label on top, number centered below) */}
             <div className="relative z-10 grid grid-cols-3 gap-2">
-              <div className="bg-[#171F27] border border-[#2A3542] rounded-xl px-2 py-2.5 flex flex-col items-center justify-center text-center min-w-0">
+              <div className="bg-[#171F27] border border-[#2A3542] rounded-xl px-2 py-2 flex flex-col items-center justify-center text-center min-w-0">
                 <div className="flex items-center justify-center space-x-1 min-w-0">
                   <Film className="w-3 h-3 text-[#40BCF4] shrink-0" />
                   <span className="text-[9.5px] sm:text-[10px] font-medium text-[#B8C7D6] whitespace-nowrap truncate">
@@ -596,7 +692,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
                 </span>
               </div>
 
-              <div className="bg-[#171F27] border border-[#2A3542] rounded-xl px-2 py-2.5 flex flex-col items-center justify-center text-center min-w-0">
+              <div className="bg-[#171F27] border border-[#2A3542] rounded-xl px-2 py-2 flex flex-col items-center justify-center text-center min-w-0">
                 <div className="flex items-center justify-center space-x-1 min-w-0">
                   <Heart className="w-3 h-3 text-[#00E054] fill-[#00E054] shrink-0" />
                   <span className="text-[9.5px] sm:text-[10px] font-medium text-[#B8C7D6] whitespace-nowrap truncate">
@@ -608,7 +704,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
                 </span>
               </div>
 
-              <div className="bg-[#171F27] border border-[#2A3542] rounded-xl px-2 py-2.5 flex flex-col items-center justify-center text-center min-w-0">
+              <div className="bg-[#171F27] border border-[#2A3542] rounded-xl px-2 py-2 flex flex-col items-center justify-center text-center min-w-0">
                 <div className="flex items-center justify-center space-x-1 min-w-0">
                   <Flame className="w-3 h-3 text-[#FF8000] fill-[#FF8000] shrink-0" />
                   <span className="text-[9.5px] sm:text-[10px] font-medium text-[#B8C7D6] whitespace-nowrap truncate">
@@ -621,12 +717,26 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
               </div>
             </div>
 
-            {/* FOOTER BAR: QR PLACEHOLDER + CTA */}
-            <div className="relative z-10 bg-[#171F27] border border-[#2A3542] rounded-2xl px-3.5 py-2.5 flex items-center space-x-3">
-              <div className="w-10 h-10 rounded-lg bg-[#1C252E] border border-[#2E3B4A] flex items-center justify-center shrink-0">
-                <span className="text-[11px] font-extrabold tracking-wider text-[#8FA4B8]">
-                  QR
-                </span>
+            {/* FOOTER BAR: QR CODE + CTA */}
+            <div className="relative z-10 bg-[#171F27] border border-[#2A3542] rounded-2xl px-3 py-2 flex items-center space-x-3">
+              <div
+                className={`w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 overflow-hidden ${
+                  qrDataUrl
+                    ? "bg-white border-white p-0.5"
+                    : "bg-[#1C252E] border-[#2E3B4A]"
+                }`}
+              >
+                {qrDataUrl ? (
+                  <img
+                    src={qrDataUrl}
+                    alt="QR"
+                    className="w-full h-full object-contain rounded-[4px]"
+                  />
+                ) : (
+                  <span className="text-[11px] font-extrabold tracking-wider text-[#8FA4B8]">
+                    QR
+                  </span>
+                )}
               </div>
               <div className="min-w-0 leading-tight">
                 <div className="text-[11px] font-semibold text-white truncate">
@@ -639,99 +749,120 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
             </div>
           </motion.div>
 
-          {/* EXPORT & SHARE ACTIONS */}
+          {/* EXPORT & SHARE ACTIONS (Mobile: bottom 3-col, Desktop: right circular buttons expanding rightward on hover) */}
           <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.2, delay: 0.04 }}
-            className="w-full mt-3"
+            initial={{ opacity: 0, x: 8 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.14, delay: 0.02 }}
+            className="w-full md:w-11 md:overflow-visible shrink-0 flex flex-col justify-center"
           >
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 md:flex md:flex-col md:items-start gap-2 md:gap-3">
               {(() => {
                 const isDownloadDisabled = exportingAction !== null || cooldowns.download;
                 const isShareDisabled = exportingAction !== null || cooldowns.share;
                 const isCopyDisabled = cooldowns.copy;
 
-                const getBtnClass = (disabled: boolean, baseBg: string, activeClasses: string) =>
-                  `flex items-center justify-center space-x-1 sm:space-x-1.5 ${baseBg} text-black font-bold text-[10.5px] sm:text-xs py-2.5 px-1.5 sm:px-3 rounded-xl transition-all duration-200 group select-none whitespace-nowrap ${
+                const getBtnClass = (
+                  disabled: boolean,
+                  isExpanded: boolean,
+                  baseBg: string,
+                  activeClasses: string
+                ) =>
+                  `flex items-center justify-center md:justify-start space-x-1 sm:space-x-2 md:space-x-0 ${baseBg} text-black font-bold text-[10.5px] sm:text-xs py-2.5 px-1.5 sm:px-3 md:p-0 rounded-xl md:rounded-full md:h-11 ${
+                    isExpanded ? "md:w-[144px]" : "md:w-11 md:hover:w-[144px] md:focus-visible:w-[144px]"
+                  } md:overflow-hidden transition-[width,background-color,box-shadow,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group select-none whitespace-nowrap focus:outline-none ${
                     disabled
-                      ? "opacity-45 cursor-not-allowed shadow-none"
-                      : `${activeClasses} cursor-pointer active:shadow-inner`
+                      ? "opacity-60 cursor-not-allowed shadow-none"
+                      : `${activeClasses} cursor-pointer active:scale-95`
                   }`;
+
+                const getLabelClass = (isExpanded: boolean) =>
+                  `md:pr-4 ${
+                    isExpanded
+                      ? "md:opacity-100"
+                      : "md:opacity-0 md:group-hover:opacity-100 md:group-focus-visible:opacity-100"
+                  } md:transition-opacity md:duration-200 md:delay-75`;
 
                 return (
                   <>
-                    <motion.button
+                    <button
                       type="button"
                       onClick={handleDownloadImage}
                       disabled={isDownloadDisabled}
-                      whileHover={isDownloadDisabled ? undefined : { scale: 1.03, y: -1 }}
-                      whileTap={isDownloadDisabled ? undefined : { scale: 0.94, y: 1 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 25 }}
+                      title={t.savePng}
+                      aria-label={t.savePng}
                       className={getBtnClass(
                         isDownloadDisabled,
+                        cooldowns.download || exportingAction === "download",
                         "bg-[#FF8000]",
                         "hover:bg-[#e67300] shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)]"
                       )}
                     >
-                      {exportingAction === "download" ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      ) : cooldowns.download ? (
-                        <Check className="w-3.5 h-3.5 text-black shrink-0" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-y-0.5 shrink-0" />
-                      )}
-                      <span>{cooldowns.download ? t.saved : t.savePng}</span>
-                    </motion.button>
+                      <span className="flex items-center justify-center md:w-11 md:h-11 shrink-0">
+                        {exportingAction === "download" ? (
+                          <Loader2 className="w-3.5 h-3.5 md:w-4 md:h-4 animate-spin shrink-0" />
+                        ) : cooldowns.download ? (
+                          <Check className="w-3.5 h-3.5 md:w-4 md:h-4 text-black shrink-0" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5 md:w-4 md:h-4 transition-transform duration-200 group-hover:translate-y-0.5 shrink-0" />
+                        )}
+                      </span>
+                      <span className={getLabelClass(cooldowns.download || exportingAction === "download")}>
+                        {cooldowns.download ? t.saved : t.savePng}
+                      </span>
+                    </button>
 
-                    <motion.button
+                    <button
                       type="button"
                       onClick={handleNativeOrSocialShare}
                       disabled={isShareDisabled}
-                      whileHover={isShareDisabled ? undefined : { scale: 1.03, y: -1 }}
-                      whileTap={isShareDisabled ? undefined : { scale: 0.94, y: 1 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 25 }}
+                      title={t.shareCard}
+                      aria-label={t.shareCard}
                       className={getBtnClass(
                         isShareDisabled,
+                        cooldowns.share || exportingAction === "share",
                         "bg-[#00E054]",
                         "hover:bg-[#00c549] shadow-[0_0_16px_rgba(0,224,84,0.28)] hover:shadow-[0_0_24px_rgba(0,224,84,0.45)]"
                       )}
                     >
-                      {exportingAction === "share" ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      ) : cooldowns.share ? (
-                        <Check className="w-3.5 h-3.5 text-black shrink-0" />
-                      ) : (
-                        <Share2 className="w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-110 shrink-0" />
-                      )}
-                      <span>{cooldowns.share ? t.shared : t.shareCard}</span>
-                    </motion.button>
+                      <span className="flex items-center justify-center md:w-11 md:h-11 shrink-0">
+                        {exportingAction === "share" ? (
+                          <Loader2 className="w-3.5 h-3.5 md:w-4 md:h-4 animate-spin shrink-0" />
+                        ) : cooldowns.share ? (
+                          <Check className="w-3.5 h-3.5 md:w-4 md:h-4 text-black shrink-0" />
+                        ) : (
+                          <Share2 className="w-3.5 h-3.5 md:w-4 md:h-4 transition-transform duration-200 group-hover:scale-110 shrink-0" />
+                        )}
+                      </span>
+                      <span className={getLabelClass(cooldowns.share || exportingAction === "share")}>
+                        {cooldowns.share ? t.shared : t.shareCard}
+                      </span>
+                    </button>
 
-                    <motion.button
+                    <button
                       type="button"
                       onClick={handleCopyLink}
                       disabled={isCopyDisabled}
-                      whileHover={isCopyDisabled ? undefined : { scale: 1.03, y: -1 }}
-                      whileTap={isCopyDisabled ? undefined : { scale: 0.94, y: 1 }}
-                      transition={{ type: "spring", stiffness: 500, damping: 25 }}
+                      title={t.copyLink}
+                      aria-label={t.copyLink}
                       className={getBtnClass(
                         isCopyDisabled,
+                        cooldowns.copy,
                         "bg-[#40BCF4]",
                         "hover:bg-[#2aaae5] shadow-[0_0_16px_rgba(64,188,244,0.28)] hover:shadow-[0_0_24px_rgba(64,188,244,0.45)]"
                       )}
                     >
-                      {cooldowns.copy ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-black shrink-0" />
-                          <span>{t.copied}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="w-3.5 h-3.5 text-black transition-transform duration-200 group-hover:-rotate-12 shrink-0" />
-                          <span>{t.copyLink}</span>
-                        </>
-                      )}
-                    </motion.button>
+                      <span className="flex items-center justify-center md:w-11 md:h-11 shrink-0">
+                        {cooldowns.copy ? (
+                          <Check className="w-3.5 h-3.5 md:w-4 md:h-4 text-black shrink-0" />
+                        ) : (
+                          <Link2 className="w-3.5 h-3.5 md:w-4 md:h-4 text-black transition-transform duration-200 group-hover:-rotate-12 shrink-0" />
+                        )}
+                      </span>
+                      <span className={getLabelClass(cooldowns.copy)}>
+                        {cooldowns.copy ? t.copied : t.copyLink}
+                      </span>
+                    </button>
                   </>
                 );
               })()}
@@ -750,7 +881,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0.16, ease: "easeOut" }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-[360px] bg-[#141A21] border border-[#2C3643] rounded-2xl p-4 shadow-2xl space-y-3"
+              className="w-full max-w-[360px] bg-[#14181C] border border-[#2C3440] rounded-2xl p-4 shadow-2xl space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
@@ -777,21 +908,28 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
                     key={candidate.slug || `${candidate.filmTitle}-${offsetIdx}`}
                     type="button"
                     onClick={() => handleSwapPoster(swappingSlotIndex, offsetIdx)}
-                    className="w-full flex items-center justify-between gap-3 p-2 rounded-xl bg-[#1B222A] hover:bg-[#222B35] border border-[#2A3542] hover:border-[#00E054]/60 transition-colors cursor-pointer text-left group"
+                    className="w-full flex items-center justify-between gap-3 p-2 rounded-xl bg-[#1B2228] hover:bg-[#242C34] border border-[#2C3440] hover:border-[#00E054]/60 transition-colors cursor-pointer text-left group"
                   >
                     <div className="flex items-center space-x-2.5 min-w-0">
                       <img
-                        src={getCORSFriendlyUrl(candidate.posterUrl)}
+                        src={getDirectPreviewUrl(candidate.posterUrl)}
                         alt={candidate.filmTitle}
-                        crossOrigin="anonymous"
                         referrerPolicy="no-referrer"
                         className="w-8 h-12 rounded-md object-cover bg-[#11161C] border border-[#2F3B49] shrink-0"
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          const proxyUrl = getCORSFriendlyUrl(candidate.posterUrl);
+                          if (!img.dataset.triedProxy && proxyUrl !== img.src) {
+                            img.dataset.triedProxy = "1";
+                            img.src = proxyUrl;
+                          }
+                        }}
                       />
                       <span className="text-xs font-semibold text-white line-clamp-2">
                         {candidate.filmTitle}
                       </span>
                     </div>
-                    <ArrowLeftRight className="w-3.5 h-3.5 text-[#8FA4B8] group-hover:text-[#00E054] shrink-0 transition-colors" />
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-[#9AB0C6] group-hover:text-[#00E054] shrink-0 transition-colors" />
                   </button>
                 ))}
               </div>
