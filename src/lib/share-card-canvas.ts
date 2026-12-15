@@ -256,7 +256,59 @@ export async function renderShareCardToBlob(input: ShareCardCanvasInput): Promis
     ...visibleMovies.map((m) => loadImageSafe(m.posterUrl)),
   ]);
 
-  // 1. Background
+  // 0. Full-bleed Instagram Story Backdrop (Spotify-style rich gradient safe zone)
+  const storyBg = ctx.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
+  if (isParallel) {
+    storyBg.addColorStop(0, "#241912");
+    storyBg.addColorStop(0.5, "#14181C");
+    storyBg.addColorStop(1, "#0B0E12");
+  } else {
+    storyBg.addColorStop(0, "#123226");
+    storyBg.addColorStop(0.52, "#131C22");
+    storyBg.addColorStop(1, "#0B0E12");
+  }
+  ctx.fillStyle = storyBg;
+  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+  // Subtle Story ambient glows behind the floating card
+  const storyGlowTop = ctx.createRadialGradient(LOGICAL_W * 0.25, 110, 0, LOGICAL_W * 0.25, 110, 260);
+  storyGlowTop.addColorStop(0, isParallel ? "rgba(255, 128, 0, 0.22)" : "rgba(0, 224, 84, 0.22)");
+  storyGlowTop.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = storyGlowTop;
+  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+  const storyGlowBot = ctx.createRadialGradient(LOGICAL_W * 0.8, LOGICAL_H - 120, 0, LOGICAL_W * 0.8, LOGICAL_H - 120, 260);
+  storyGlowBot.addColorStop(0, "rgba(64, 188, 244, 0.18)");
+  storyGlowBot.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = storyGlowBot;
+  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+
+  // Floating Card Frame (centered inside Instagram Story safe zone)
+  const CARD_SCALE = 0.81;
+  const scaledW = LOGICAL_W * CARD_SCALE;
+  const scaledH = LOGICAL_H * CARD_SCALE;
+  const offsetX = (LOGICAL_W - scaledW) / 2;
+  const offsetY = (LOGICAL_H - scaledH) / 2 - 4;
+
+  // Drop shadow under floating card
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+  ctx.shadowBlur = 32;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 14;
+  drawRoundedRectPath(ctx, offsetX, offsetY, scaledW, scaledH, 24);
+  ctx.fillStyle = "#11161C";
+  ctx.fill();
+  ctx.restore();
+
+  // Transform & clip into floating card coordinate space
+  ctx.save();
+  ctx.translate(offsetX, offsetY);
+  ctx.scale(CARD_SCALE, CARD_SCALE);
+  drawRoundedRectPath(ctx, 0, 0, LOGICAL_W, LOGICAL_H, 28);
+  ctx.clip();
+
+  // 1. Card Background
   ctx.fillStyle = "#11161C";
   ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
@@ -705,6 +757,14 @@ export async function renderShareCardToBlob(input: ShareCardCanvasInput): Promis
   ctx.fillStyle = "#8FA4B8";
   ctx.font = font(400, 10);
   ctx.fillText(t.footerSubtitle, qrX + qrSize + 12, fY + 40);
+
+  // Crisp outer border on the floating card
+  drawRoundedRectPath(ctx, 0.75, 0.75, LOGICAL_W - 1.5, LOGICAL_H - 1.5, 28);
+  ctx.strokeStyle = "#2A3542";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.restore();
 
   return new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), "image/png"));
 }
