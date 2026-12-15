@@ -3,7 +3,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion, useAnimationFrame, useMotionValue, useTransform } from "framer-motion";
 import { MatchedMovie, MIN_HOT_TAKE_DIFF } from "@/lib/types";
-import { Trophy, ArrowRight, Sparkles, Film, Sparkle } from "lucide-react";
+import { Trophy, ArrowRight, Film, Sparkle } from "lucide-react";
 import { LetterboxdStars } from "./LetterboxdStars";
 import { AvatarImage } from "./AvatarImage";
 import { useLanguage } from "./LanguageProvider";

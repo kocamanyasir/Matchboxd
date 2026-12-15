@@ -2,14 +2,13 @@
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ComparisonResult, WatchlistItem, MIN_HOT_TAKE_DIFF, PersonSynergy, MatchedMovie } from "@/lib/types";
-import { computeCinemaSynergy, getMovieCredits, formatMovieYearAndDirector } from "@/lib/movie-credits";
+import { computeCinemaSynergy, formatMovieYearAndDirector } from "@/lib/movie-credits";
 import {
   Flame,
   Award,
   RefreshCw,
   Share2,
   Film,
-  CheckCircle2,
   ExternalLink,
   ChevronDown,
   ChevronLeft,
@@ -17,8 +16,6 @@ import {
   Check,
   ArrowUp,
   Crosshair,
-  RotateCw,
-  RotateCcw,
   Clapperboard,
   Star,
   AlertCircle,

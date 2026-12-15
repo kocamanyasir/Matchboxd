@@ -8,7 +8,6 @@ import {
   b1SetUserCache,
   b1GetComparisonCache,
   b1SetComparisonCache,
-  b1DeleteUserCache,
 } from "./b1-cache";
 import {
   extractCleanUsername,
