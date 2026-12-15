@@ -281,6 +281,7 @@ export interface ShareTranslations {
   shared: string;
   copyLink: string;
   copied: string;
+  postOnX: string;
   nativeShareTitle: string;
   nativeShareText: (u1: string, u2: string, score: string) => string;
   swapPickerHeader: (slotNum: number) => string;
@@ -313,6 +314,7 @@ export const SHARE_TRANSLATIONS: Record<Language, ShareTranslations> = {
     shared: "Shared",
     copyLink: "Copy Link",
     copied: "Copied",
+    postOnX: "Post on X",
     nativeShareTitle: "Matchboxd Compatibility Report",
     nativeShareText: (u1, u2, score) => `@${u1} × @${u2}: ${score} Cinephile Match!`,
     swapPickerHeader: (slotNum) => `Swap Poster #${slotNum}`,
@@ -343,6 +345,7 @@ export const SHARE_TRANSLATIONS: Record<Language, ShareTranslations> = {
     shared: "Paylaşıldı",
     copyLink: "Linki Kopyala",
     copied: "Kopyalandı",
+    postOnX: "X'te Paylaş",
     nativeShareTitle: "Matchboxd Uyumluluk Raporu",
     nativeShareText: (u1, u2, score) => `@${u1} × @${u2}: ${score} Sinefil Uyumu!`,
     swapPickerHeader: (slotNum) => `Afiş #${slotNum} Değiştir`,
