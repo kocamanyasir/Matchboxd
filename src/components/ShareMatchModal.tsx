@@ -298,26 +298,6 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
     startCooldown("copy");
   };
 
-  const handlePostOnX = () => {
-    const score = result.scoreFormatted || `${result.matchPercentage}%`;
-    const text = t.nativeShareText(result.user1.username, result.user2.username, score);
-    const intentUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(
-      text
-    )}&url=${encodeURIComponent(shareUrl)}`;
-
-    window.open(intentUrl, "_blank", "noopener,noreferrer");
-
-    // Also copy the PNG card to clipboard on supported browsers so user can paste (Ctrl+V) into the post
-    if (typeof navigator !== "undefined" && navigator.clipboard && typeof ClipboardItem !== "undefined") {
-      void generateCardBlob()
-        .then((blob) => {
-          if (!blob) return;
-          return navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        })
-        .catch(() => {});
-    }
-  };
-
   if (!isOpen) return null;
 
   const isParallel = result.matchPercentage === 0 || Boolean(result.isGenreMatchFallback);
@@ -351,8 +331,8 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
   const isSmallMobile = viewportSize.width < 430;
   const isMobileViewport = viewportSize.width < 768;
   const mobileScale =
-    isMobileViewport && viewportSize.height > 0 && viewportSize.height < 690
-      ? Math.max(0.74, Number(((viewportSize.height - 20) / 640).toFixed(3)))
+    isMobileViewport && viewportSize.height > 0 && viewportSize.height < 640
+      ? Math.max(0.76, Number(((viewportSize.height - 20) / 600).toFixed(3)))
       : 1;
   const fanCardWidth = isSmallMobile
     ? fanCount <= 3
@@ -776,7 +756,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
             transition={{ duration: 0.14, delay: 0.02 }}
             className="w-full md:w-11 md:overflow-visible shrink-0 flex flex-col justify-center"
           >
-            <div className="grid grid-cols-2 md:flex md:flex-col md:items-start gap-2 md:gap-3">
+            <div className="grid grid-cols-3 md:flex md:flex-col md:items-start gap-2 md:gap-3">
               {(() => {
                 const isDownloadDisabled = exportingAction !== null || cooldowns.download;
                 const isShareDisabled = exportingAction !== null || cooldowns.share;
@@ -881,28 +861,6 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
                       </span>
                       <span className={getLabelClass(cooldowns.copy)}>
                         {cooldowns.copy ? t.copied : t.copyLink}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handlePostOnX}
-                      title={t.postOnX}
-                      aria-label={t.postOnX}
-                      className={getBtnClass(
-                        false,
-                        false,
-                        "bg-white",
-                        "hover:bg-[#E2E8F0] shadow-[0_0_16px_rgba(255,255,255,0.22)] hover:shadow-[0_0_24px_rgba(255,255,255,0.38)]"
-                      )}
-                    >
-                      <span className="flex items-center justify-center md:w-11 md:h-11 shrink-0">
-                        <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 md:w-4 md:h-4 text-black transition-transform duration-200 group-hover:scale-110 shrink-0" fill="currentColor" aria-hidden="true">
-                          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                        </svg>
-                      </span>
-                      <span className={getLabelClass(false)}>
-                        {t.postOnX}
                       </span>
                     </button>
                   </>
