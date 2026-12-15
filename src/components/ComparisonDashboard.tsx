@@ -1088,8 +1088,8 @@ export const ComparisonDashboard = ({
             <h1 className="text-2xl font-bold font-sans">Matchboxd</h1>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
-            <div ref={shareBtnWrapperRef} className="relative">
+          <div className="grid grid-cols-3 md:flex md:items-center gap-1.5 sm:gap-2.5 w-full md:w-auto">
+            <div ref={shareBtnWrapperRef} className="relative min-w-0">
               <motion.button
                 type="button"
                 onClick={() => {
@@ -1104,20 +1104,20 @@ export const ComparisonDashboard = ({
                 transition={{ type: "spring", stiffness: 500, damping: 25 }}
                 className={
                   isShareUnavailable
-                    ? `flex items-center space-x-2 bg-[#FF8000]/15 hover:bg-[#FF8000]/25 text-[#FF8000] border ${
+                    ? `w-full md:w-auto flex items-center justify-center space-x-1.5 sm:space-x-2 bg-[#FF8000]/15 hover:bg-[#FF8000]/25 text-[#FF8000] border ${
                         isShareUnavailableOpen
                           ? "border-[#FF8000] shadow-[0_0_20px_rgba(255,128,0,0.28)]"
                           : "border-[#FF8000]/45"
-                      } font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap`
-                    : "flex items-center space-x-2 bg-[#FF8000] hover:bg-[#e67300] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
+                      } font-semibold px-2 sm:px-3.5 md:px-4 py-2 rounded-lg text-[11px] min-[400px]:text-xs sm:text-sm transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap`
+                    : "w-full md:w-auto flex items-center justify-center space-x-1.5 sm:space-x-2 bg-[#FF8000] hover:bg-[#e67300] text-black font-semibold px-2 sm:px-3.5 md:px-4 py-2 rounded-lg text-[11px] min-[400px]:text-xs sm:text-sm shadow-[0_0_16px_rgba(255,128,0,0.28)] hover:shadow-[0_0_24px_rgba(255,128,0,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
                 }
               >
                 <Share2
-                  className={`w-4 h-4 transition-transform duration-200 group-hover:scale-110 shrink-0 ${
+                  className={`w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-200 group-hover:scale-110 shrink-0 ${
                     isShareUnavailable ? "text-[#FF8000]" : "text-black"
                   }`}
                 />
-                <span>{isShareUnavailable ? d.shareMatchUnavailable : d.shareMatch}</span>
+                <span className="truncate">{isShareUnavailable ? d.shareMatchUnavailable : d.shareMatch}</span>
               </motion.button>
 
               <AnimatePresence>
@@ -1153,14 +1153,14 @@ export const ComparisonDashboard = ({
               whileHover={{ scale: 1.03, y: -1 }}
               whileTap={{ scale: 0.94, y: 1 }}
               transition={{ type: "spring", stiffness: 500, damping: 25 }}
-              className="flex items-center space-x-2 bg-[#00E054] hover:bg-[#00c549] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(0,224,84,0.28)] hover:shadow-[0_0_24px_rgba(0,224,84,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
+              className="w-full md:w-auto min-w-0 flex items-center justify-center space-x-1.5 sm:space-x-2 bg-[#00E054] hover:bg-[#00c549] text-black font-semibold px-2 sm:px-3.5 md:px-4 py-2 rounded-lg text-[11px] min-[400px]:text-xs sm:text-sm shadow-[0_0_16px_rgba(0,224,84,0.28)] hover:shadow-[0_0_24px_rgba(0,224,84,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
             >
-              <RefreshCw className="w-4 h-4 transition-transform duration-300 group-hover:rotate-90 shrink-0" />
-              <span>{d.newMatch}</span>
+              <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform duration-300 group-hover:rotate-90 shrink-0" />
+              <span className="truncate">{d.newMatch}</span>
             </motion.button>
 
             {/* 3rd Blue Button: Contact Us */}
-            <div ref={contactBtnWrapperRef} className="relative">
+            <div ref={contactBtnWrapperRef} className="relative min-w-0">
               <motion.button
                 type="button"
                 onClick={() => setIsContactOpen((prev) => !prev)}
@@ -1168,10 +1168,10 @@ export const ComparisonDashboard = ({
                 whileHover={{ scale: 1.03, y: -1 }}
                 whileTap={{ scale: 0.94, y: 1 }}
                 transition={{ type: "spring", stiffness: 500, damping: 25 }}
-                className="flex items-center space-x-2 bg-[#40BCF4] hover:bg-[#2aaae5] text-black font-semibold px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm shadow-[0_0_16px_rgba(64,188,244,0.28)] hover:shadow-[0_0_24px_rgba(64,188,244,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
+                className="w-full md:w-auto flex items-center justify-center space-x-1.5 sm:space-x-2 bg-[#40BCF4] hover:bg-[#2aaae5] text-black font-semibold px-2 sm:px-3.5 md:px-4 py-2 rounded-lg text-[11px] min-[400px]:text-xs sm:text-sm shadow-[0_0_16px_rgba(64,188,244,0.28)] hover:shadow-[0_0_24px_rgba(64,188,244,0.45)] active:shadow-inner transition-colors duration-150 cursor-pointer group select-none whitespace-nowrap"
               >
-                <Mail className="w-4 h-4 text-black transition-transform duration-200 group-hover:scale-110 shrink-0" />
-                <span>{contactT.contactButton}</span>
+                <Mail className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-black transition-transform duration-200 group-hover:scale-110 shrink-0" />
+                <span className="truncate">{contactT.contactButton}</span>
               </motion.button>
 
               <AnimatePresence>
@@ -1181,7 +1181,7 @@ export const ComparisonDashboard = ({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 4, scale: 0.96 }}
                     transition={{ duration: 0.16, ease: "easeOut" }}
-                    className="absolute top-[calc(100%+10px)] right-0 z-[100] w-[264px] max-w-[calc(100vw-2rem)]"
+                    className="absolute top-[calc(100%+10px)] right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 z-[100] w-[248px] max-w-[calc(100vw-2rem)]"
                   >
                     <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#40BCF4]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(64,188,244,0.25)] rounded-xl p-1.5 divide-y divide-[#2C3440]">
                       {/* Gmail */}
@@ -1244,7 +1244,7 @@ export const ComparisonDashboard = ({
                       </a>
 
                       {/* Arrow caret */}
-                      <div className="absolute -top-1.5 right-6 w-3 h-3 rotate-45 bg-[#1B2228] border-t border-l border-[#40BCF4]/70 pointer-events-none" />
+                      <div className="absolute -top-1.5 right-10 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 w-3 h-3 rotate-45 bg-[#1B2228] border-t border-l border-[#40BCF4]/70 pointer-events-none" />
                     </div>
                   </motion.div>
                 )}

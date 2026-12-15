@@ -35,7 +35,7 @@ export const HERO_TRANSLATIONS: Record<Language, HeroTranslations> = {
     contactButton: "Contact Us",
     contactEmailLabel: "Email",
     contactCopied: "Copied!",
-    contactSocialLabel: "X / Twitter",
+    contactSocialLabel: "X",
     compareFailedFallback: "Failed to compare profiles.",
     genericErrorFallback: "Something went wrong. Please check the usernames and try again.",
     loadingQuotes: [
@@ -87,7 +87,7 @@ export const HERO_TRANSLATIONS: Record<Language, HeroTranslations> = {
     contactButton: "Bize Ulaşın",
     contactEmailLabel: "E-posta",
     contactCopied: "Kopyalandı!",
-    contactSocialLabel: "X / Twitter",
+    contactSocialLabel: "X",
     compareFailedFallback: "Profiller karşılaştırılamadı.",
     genericErrorFallback: "Bir sorun oluştu. Kullanıcı adlarını kontrol edip tekrar dene.",
     loadingQuotes: [

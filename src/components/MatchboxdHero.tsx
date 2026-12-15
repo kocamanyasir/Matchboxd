@@ -1,19 +1,11 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import {
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  ExternalLink,
-  Copy,
-  Check,
-} from "lucide-react";
+import { CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { extractCleanUsername } from "@/lib/username-utils";
 import { getApiUrl } from "@/lib/api-config";
 import { HERO_TRANSLATIONS, translateHeroError } from "@/lib/i18n";
-import { CONTACT_CONFIG } from "@/lib/contact";
 import { useLanguage } from "./LanguageProvider";
 
 interface MatchboxdHeroProps {
@@ -42,38 +34,6 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
   const [error2, setError2] = useState<string | null>(null);
   const { language, setLanguage } = useLanguage();
   const t = HERO_TRANSLATIONS[language];
-  const [isContactOpen, setIsContactOpen] = useState(false);
-  const [copiedEmail, setCopiedEmail] = useState(false);
-  const contactWrapperRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!isContactOpen) return;
-    const handleOutside = (e: PointerEvent | TouchEvent) => {
-      const target = e.target as Node | null;
-      if (contactWrapperRef.current && target && !contactWrapperRef.current.contains(target)) {
-        setIsContactOpen(false);
-      }
-    };
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsContactOpen(false);
-    };
-    document.addEventListener("pointerdown", handleOutside, true);
-    document.addEventListener("touchstart", handleOutside, true);
-    window.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("pointerdown", handleOutside, true);
-      document.removeEventListener("touchstart", handleOutside, true);
-      window.removeEventListener("keydown", handleEscape);
-    };
-  }, [isContactOpen]);
-
-  const handleCopyEmail = () => {
-    if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(CONTACT_CONFIG.email).catch(() => {});
-    }
-    setCopiedEmail(true);
-    setTimeout(() => setCopiedEmail(false), 1800);
-  };
 
   const timer1Ref = useRef<NodeJS.Timeout | null>(null);
   const timer2Ref = useRef<NodeJS.Timeout | null>(null);
@@ -253,149 +213,6 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
 
   return (
     <div className="relative min-h-[100dvh] w-full bg-[#14181C] text-white flex flex-col justify-between items-center px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] select-none">
-      {/* Top-Right 35mm Film Strip Contact Menu */}
-      <div
-        ref={contactWrapperRef}
-        className="absolute top-[max(1rem,env(safe-area-inset-top))] right-4 sm:right-6 z-40 w-[272px] sm:w-[288px]"
-      >
-        <div
-          className={`w-full rounded-xl bg-[#14181C]/95 backdrop-blur-md border overflow-hidden shadow-2xl transition-colors duration-200 ${
-            isContactOpen
-              ? "border-[#00E054]/70 shadow-[0_0_20px_rgba(0,224,84,0.22)]"
-              : "border-[#2C3440] hover:border-[#00E054]/50"
-          }`}
-        >
-          {/* Top Film Frame: Contact Us Trigger (with matching left/right sprocket holes) */}
-          <button
-            type="button"
-            onClick={() => setIsContactOpen((prev) => !prev)}
-            aria-expanded={isContactOpen}
-            className={`relative w-full flex items-center justify-center px-6 py-2.5 bg-[#1B2228]/90 hover:bg-[#1B2228] text-xs font-semibold tracking-wide transition-colors duration-150 cursor-pointer focus:outline-none ${
-              isContactOpen ? "text-white border-b border-[#2C3440]" : "text-[#9AB0C6] hover:text-white"
-            }`}
-          >
-            {/* Button Left & Right Sprocket Holes */}
-            <span
-              aria-hidden="true"
-              className="absolute inset-y-0 left-0 w-4 bg-[#1B2228] border-r border-[#2C3440]/80 flex flex-col justify-center gap-1 items-center pointer-events-none"
-            >
-              <span className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]" />
-              <span className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]" />
-            </span>
-            <span
-              aria-hidden="true"
-              className="absolute inset-y-0 right-0 w-4 bg-[#1B2228] border-l border-[#2C3440]/80 flex flex-col justify-center gap-1 items-center pointer-events-none"
-            >
-              <span className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]" />
-              <span className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]" />
-            </span>
-
-            <span>{t.contactButton}</span>
-          </button>
-
-          {/* Unrolling / Rewinding Film Strip Body */}
-          <AnimatePresence initial={false}>
-            {isContactOpen && (
-              <motion.div
-                initial={{ height: 0, opacity: 0.75 }}
-                animate={{ height: "auto", opacity: 1 }}
-                exit={{ height: 0, opacity: 0.75 }}
-                transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-                className="relative w-full overflow-hidden"
-              >
-                {/* Continuous Left & Right 35mm Film Sprocket Tracks */}
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-y-0 left-0 w-4 bg-[#1B2228] border-r border-[#2C3440]/80 flex flex-col justify-between py-2 items-center pointer-events-none"
-                >
-                  {Array.from({ length: 6 }).map((_, idx) => (
-                    <span
-                      key={`l-${idx}`}
-                      className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]"
-                    />
-                  ))}
-                </div>
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-y-0 right-0 w-4 bg-[#1B2228] border-l border-[#2C3440]/80 flex flex-col justify-between py-2 items-center pointer-events-none"
-                >
-                  {Array.from({ length: 6 }).map((_, idx) => (
-                    <span
-                      key={`r-${idx}`}
-                      className="w-2 h-2 rounded-[2px] bg-[#14181C] border border-[#2C3440]"
-                    />
-                  ))}
-                </div>
-
-                {/* Inner Reel (slides down on open, rewinds upward on close) */}
-                <motion.div
-                  initial={{ y: -28 }}
-                  animate={{ y: 0 }}
-                  exit={{ y: -28 }}
-                  transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
-                  className="px-4 py-1 divide-y divide-[#2C3440]"
-                >
-                  {/* Frame 1: Gmail */}
-                  <button
-                    type="button"
-                    onClick={handleCopyEmail}
-                    className="w-full flex items-center justify-between gap-2 px-2 py-2.5 hover:bg-[#1B2228] transition-colors cursor-pointer text-left group rounded-md"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-lg overflow-hidden bg-white flex items-center justify-center shrink-0 shadow-sm">
-                        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-                          <path fill="#4285F4" d="M2 6.5V18a1.5 1.5 0 0 0 1.5 1.5H6V11l6 4.5L18 11v8.5h2.5A1.5 1.5 0 0 0 22 18V6.5a2 2 0 0 0-3.2-1.6L12 10 5.2 4.9A2 2 0 0 0 2 6.5Z" />
-                          <path fill="#EA4335" d="M6 11V5.5L12 10l6-4.5V11l-6 4.5L6 11Z" />
-                          <path fill="#34A853" d="M18 11v8.5h2.5A1.5 1.5 0 0 0 22 18V8l-4 3Z" />
-                          <path fill="#FBBC05" d="M2 8v10a1.5 1.5 0 0 0 1.5 1.5H6V11L2 8Z" />
-                          <path fill="#C5221F" d="M2 6.5V8l4 3V5.5L5.2 4.9A2 2 0 0 0 2 6.5Z" />
-                        </svg>
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#9AB0C6]">
-                          {t.contactEmailLabel}
-                        </div>
-                        <div className="text-[11.5px] font-semibold text-white truncate">
-                          {copiedEmail ? t.contactCopied : CONTACT_CONFIG.email}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-[#9AB0C6] group-hover:text-white transition-colors">
-                      {copiedEmail ? <Check className="w-3.5 h-3.5 text-[#00E054]" /> : <Copy className="w-3.5 h-3.5" />}
-                    </span>
-                  </button>
-
-                  {/* Frame 2: X / Twitter */}
-                  <a
-                    href={CONTACT_CONFIG.socialUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full flex items-center justify-between gap-2 px-2 py-2.5 hover:bg-[#1B2228] transition-colors cursor-pointer text-left group rounded-md"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-lg overflow-hidden bg-black border border-[#2C3440] flex items-center justify-center shrink-0">
-                        <svg viewBox="0 0 24 24" className="w-4 h-4 text-white" fill="currentColor" aria-hidden="true">
-                          <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-                        </svg>
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-[#9AB0C6]">
-                          {t.contactSocialLabel}
-                        </div>
-                        <div className="text-[11.5px] font-semibold text-white truncate">
-                          {CONTACT_CONFIG.socialHandle}
-                        </div>
-                      </div>
-                    </div>
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#9AB0C6] group-hover:text-white transition-colors" />
-                  </a>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-
       {/* Cinematic Ambient Glow Background */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-gradient-to-tr from-[#FF8000]/10 via-[#00E054]/10 to-[#40BCF4]/10 rounded-full blur-[140px] opacity-40 animate-pulse-glow" />
