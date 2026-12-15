@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { extractCleanUsername } from "@/lib/username-utils";
+import { getApiUrl } from "@/lib/api-config";
 import { HERO_TRANSLATIONS, translateHeroError } from "@/lib/i18n";
 import { useLanguage } from "./LanguageProvider";
 
@@ -150,7 +151,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
       setErrorMsg(null);
 
       try {
-        const res = await fetch(`/api/validate-username?username=${encodeURIComponent(clean)}`);
+        const res = await fetch(getApiUrl(`/api/validate-username?username=${encodeURIComponent(clean)}`));
         const data = await res.json();
 
         // Ignore stale validation response if a newer input/blur triggered another check

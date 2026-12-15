@@ -330,9 +330,11 @@ export async function fetchRssItems(cleanUsername: string): Promise<LetterboxdIt
     const res = await fetch(`https://letterboxd.com/${cleanUsername}/rss/`, {
       headers: {
         "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
       },
-      next: { revalidate: 300 },
+      next: { revalidate: 3600 },
     });
     if (!res.ok) return [];
     const xmlText = await res.text();
@@ -665,10 +667,10 @@ export async function fetchUserFilms(
 
   const headers = {
     "User-Agent":
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
-    "Referer": "https://letterboxd.com/",
+    Referer: "https://letterboxd.com/",
   };
 
   let totalFilms = 72;
@@ -685,8 +687,11 @@ export async function fetchUserFilms(
         : `https://letterboxd.com/${cleanUsername}/films/page/${page}/`;
 
     try {
-      const res = await fetch(pageUrl, { headers, next: { revalidate: 300 } });
+      const res = await fetch(pageUrl, { headers, next: { revalidate: 3600 } });
       if (!res.ok) {
+        if (res.status === 429 || res.status === 403) {
+          throw new Error("Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin.");
+        }
         if (page === 1) {
           throw new Error(`@${cleanUsername} filmleri Letterboxd'den alınamadı (HTTP ${res.status}).`);
         }
@@ -748,7 +753,7 @@ export async function fetchUserFilms(
   try {
     const ratingsRes = await fetch(`https://letterboxd.com/${cleanUsername}/films/ratings/`, {
       headers,
-      next: { revalidate: 300 },
+      next: { revalidate: 3600 },
     });
     if (ratingsRes.ok) {
       const ratingsHtml = await ratingsRes.text();
@@ -1885,8 +1890,10 @@ export async function compareUserProfiles(
   user2Name: string,
   options?: { maxPages?: number; signal?: AbortSignal }
 ): Promise<ComparisonResult> {
-  const cleanUser1 = await resolveUsernameAsync(user1Name);
-  const cleanUser2 = await resolveUsernameAsync(user2Name);
+  const [cleanUser1, cleanUser2] = await Promise.all([
+    resolveUsernameAsync(user1Name),
+    resolveUsernameAsync(user2Name),
+  ]);
   const maxPages = options?.maxPages ?? 100;
   const signal = options?.signal;
 

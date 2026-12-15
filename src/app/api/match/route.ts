@@ -4,8 +4,12 @@ import {
   resolveUsernameAsync,
   validateLetterboxdUsername,
 } from "@/lib/letterboxd";
+import { handleCorsPreflight, withCors } from "@/lib/cors";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+export { handleCorsPreflight as OPTIONS };
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,26 +17,34 @@ export async function POST(req: NextRequest) {
     const { username1, username2 } = body;
 
     if (!username1 || !username2) {
-      return NextResponse.json(
-        { error: "Both usernames are required." },
-        { status: 400 }
+      return withCors(
+        NextResponse.json({ error: "Both usernames are required." }, { status: 400 }),
+        req
       );
     }
 
-    const cleanUser1 = await resolveUsernameAsync(username1);
-    const cleanUser2 = await resolveUsernameAsync(username2);
+    const [cleanUser1, cleanUser2] = await Promise.all([
+      resolveUsernameAsync(username1),
+      resolveUsernameAsync(username2),
+    ]);
 
     if (!cleanUser1 || !cleanUser2) {
-      return NextResponse.json(
-        { error: "Please enter valid Letterboxd usernames or links." },
-        { status: 400 }
+      return withCors(
+        NextResponse.json(
+          { error: "Please enter valid Letterboxd usernames or links." },
+          { status: 400 }
+        ),
+        req
       );
     }
 
     if (cleanUser1.toLowerCase() === cleanUser2.toLowerCase()) {
-      return NextResponse.json(
-        { error: "Please enter two different Letterboxd usernames." },
-        { status: 400 }
+      return withCors(
+        NextResponse.json(
+          { error: "Please enter two different Letterboxd usernames." },
+          { status: 400 }
+        ),
+        req
       );
     }
 
@@ -43,31 +55,56 @@ export async function POST(req: NextRequest) {
     ]);
 
     if (!v1.valid) {
-      return NextResponse.json(
-        { error: v1.error || `@${cleanUser1} profili bulunamadı.` },
-        { status: 400 }
+      return withCors(
+        NextResponse.json(
+          { error: v1.error || `@${cleanUser1} profili bulunamadı.` },
+          { status: 400 }
+        ),
+        req
       );
     }
     if (!v2.valid) {
-      return NextResponse.json(
-        { error: v2.error || `@${cleanUser2} profili bulunamadı.` },
-        { status: 400 }
+      return withCors(
+        NextResponse.json(
+          { error: v2.error || `@${cleanUser2} profili bulunamadı.` },
+          { status: 400 }
+        ),
+        req
       );
     }
 
     const result = await compareUserProfiles(cleanUser1, cleanUser2, { signal: req.signal });
-    return NextResponse.json(result);
+    return withCors(NextResponse.json(result), req);
   } catch (err: any) {
     if (req.signal.aborted || err.message?.includes("Aborted") || err.message?.includes("iptal edildi")) {
-      return NextResponse.json({ error: "İstek iptal edildi." }, { status: 499 });
+      return withCors(NextResponse.json({ error: "İstek iptal edildi." }, { status: 499 }), req);
+    }
+
+    const isRateLimited =
+      err.message &&
+      (err.message.includes("429") ||
+        err.message.includes("403") ||
+        err.message.toLowerCase().includes("rate limit") ||
+        err.message.includes("Letterboxd şu an yoğun"));
+    if (isRateLimited) {
+      return withCors(
+        NextResponse.json(
+          { error: "Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin." },
+          { status: 429 }
+        ),
+        req
+      );
     }
 
     const isQueueTimeout =
       err.message && (err.message.includes("yoğun") || err.message.includes("timeout"));
     if (isQueueTimeout) {
-      return NextResponse.json(
-        { error: "Sunucu şu an çok yoğun. Lütfen 30 saniye sonra tekrar deneyin." },
-        { status: 503 }
+      return withCors(
+        NextResponse.json(
+          { error: "Sunucu şu an çok yoğun. Lütfen 30 saniye sonra tekrar deneyin." },
+          { status: 503 }
+        ),
+        req
       );
     }
 
@@ -78,9 +115,12 @@ export async function POST(req: NextRequest) {
         err.message.includes("bulunamadı") ||
         err.message.includes("not found") ||
         err.message.includes("valid"));
-    return NextResponse.json(
-      { error: err.message || "Failed to compare Letterboxd accounts." },
-      { status: isUserError ? 400 : 500 }
+    return withCors(
+      NextResponse.json(
+        { error: err.message || "Failed to compare Letterboxd accounts." },
+        { status: isUserError ? 400 : 500 }
+      ),
+      req
     );
   }
 }

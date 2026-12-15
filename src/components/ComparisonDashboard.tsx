@@ -27,6 +27,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { LetterboxdStars } from "./LetterboxdStars";
 import { AvatarImage } from "./AvatarImage";
 import { normalizeTitle, getLetterboxdUrl, getPersonLetterboxdUrl } from "@/lib/letterboxd";
+import { getApiUrl } from "@/lib/api-config";
 import { ShareMatchModal } from "./ShareMatchModal";
 import { useLanguage } from "./LanguageProvider";
 import { DASHBOARD_TRANSLATIONS, DashboardTranslations } from "@/lib/i18n";
@@ -589,9 +590,11 @@ export const ComparisonDashboard = ({
 
     setIsLoadingWatchlist(true);
     fetch(
-      `/api/watchlist?user1=${encodeURIComponent(result.user1.username)}&user2=${encodeURIComponent(
-        result.user2.username
-      )}`
+      getApiUrl(
+        `/api/watchlist?user1=${encodeURIComponent(result.user1.username)}&user2=${encodeURIComponent(
+          result.user2.username
+        )}`
+      )
     )
       .then((res) => res.json())
       .then((data) => {

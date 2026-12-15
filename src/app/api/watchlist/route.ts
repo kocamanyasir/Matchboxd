@@ -2,9 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchUserWatchlist, buildWatchlistRecommendations } from "@/lib/letterboxd";
 import { resolveUsernameAsync } from "@/lib/username-validator";
 import { b1GetUserCache } from "@/lib/b1-cache";
-import { WatchlistItem } from "@/lib/types";
+import { handleCorsPreflight, withCors } from "@/lib/cors";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+export { handleCorsPreflight as OPTIONS };
 
 export async function GET(req: NextRequest) {
   try {
@@ -13,11 +16,16 @@ export async function GET(req: NextRequest) {
     const user2 = searchParams.get("user2");
 
     if (!user1 && !user2) {
-      return NextResponse.json({ error: "At least one username is required." }, { status: 400 });
+      return withCors(
+        NextResponse.json({ error: "At least one username is required." }, { status: 400 }),
+        req
+      );
     }
 
-    const cleanUser1 = user1 ? await resolveUsernameAsync(user1) : "";
-    const cleanUser2 = user2 ? await resolveUsernameAsync(user2) : "";
+    const [cleanUser1, cleanUser2] = await Promise.all([
+      user1 ? resolveUsernameAsync(user1) : Promise.resolve(""),
+      user2 ? resolveUsernameAsync(user2) : Promise.resolve(""),
+    ]);
 
     const [w1, w2] = await Promise.all([
       cleanUser1 ? fetchUserWatchlist(cleanUser1).catch(() => []) : Promise.resolve([]),
@@ -38,13 +46,19 @@ export async function GET(req: NextRequest) {
       user2Cache?.films
     );
 
-    return NextResponse.json({
-      recommendations: recs,
-      user1Watchlist: w1,
-      user2Watchlist: w2,
-    });
+    return withCors(
+      NextResponse.json({
+        recommendations: recs,
+        user1Watchlist: w1,
+        user2Watchlist: w2,
+      }),
+      req
+    );
   } catch (err: any) {
     console.error("Watchlist API error:", err);
-    return NextResponse.json({ error: err.message || "Failed to fetch watchlist" }, { status: 500 });
+    return withCors(
+      NextResponse.json({ error: err.message || "Failed to fetch watchlist" }, { status: 500 }),
+      req
+    );
   }
 }

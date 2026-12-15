@@ -7,6 +7,7 @@ import { ShowreelMatch } from "@/components/ShowreelMatch";
 import { ComparisonDashboard } from "@/components/ComparisonDashboard";
 import { ComparisonResult, WatchlistItem } from "@/lib/types";
 import { logComparisonToFirestore } from "@/lib/firebase-logger";
+import { getApiUrl } from "@/lib/api-config";
 
 function MatchboxdApp() {
   const searchParams = useSearchParams();
@@ -32,7 +33,7 @@ function MatchboxdApp() {
     }
 
     try {
-      const res = await fetch("/api/match", {
+      const res = await fetch(getApiUrl("/api/match"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username1: u1, username2: u2 }),
@@ -59,9 +60,11 @@ function MatchboxdApp() {
       if (!data.watchlistRecommendations || data.watchlistRecommendations.length === 0) {
         setIsWatchlistPrefetching(true);
         fetch(
-          `/api/watchlist?user1=${encodeURIComponent(data.user1.username)}&user2=${encodeURIComponent(
-            data.user2.username
-          )}`
+          getApiUrl(
+            `/api/watchlist?user1=${encodeURIComponent(data.user1.username)}&user2=${encodeURIComponent(
+              data.user2.username
+            )}`
+          )
         )
           .then((wRes) => (wRes.ok ? wRes.json() : null))
           .then((wData) => {

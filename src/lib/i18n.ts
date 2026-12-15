@@ -163,6 +163,10 @@ const EXACT_ERROR_MAP: Record<string, Record<Language, string>> = {
     en: "Server is currently very busy. Please try again in 30 seconds.",
     tr: "Sunucu şu an çok yoğun. Lütfen 30 saniye sonra tekrar deneyin.",
   },
+  "Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin.": {
+    en: "Letterboxd is busy right now, please try again in a few seconds.",
+    tr: "Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin.",
+  },
 };
 
 export function translateHeroError(rawError: string, lang: Language): string {
