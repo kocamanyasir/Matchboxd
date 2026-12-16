@@ -1,13 +1,23 @@
 "use client";
 
 import React, { useState, useEffect, Suspense, useRef } from "react";
+import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { MatchboxdHero } from "@/components/MatchboxdHero";
-import { ShowreelMatch } from "@/components/ShowreelMatch";
-import { ComparisonDashboard } from "@/components/ComparisonDashboard";
 import { ComparisonResult, WatchlistItem } from "@/lib/types";
 import { logComparisonToFirestore } from "@/lib/firebase-logger";
 import { getApiUrl } from "@/lib/api-config";
+import { collectWatchedSlugs } from "@/lib/letterboxd-urls";
+
+const ShowreelMatch = dynamic(
+  () => import("@/components/ShowreelMatch").then((m) => m.ShowreelMatch),
+  { ssr: false }
+);
+
+const ComparisonDashboard = dynamic(
+  () => import("@/components/ComparisonDashboard").then((m) => m.ComparisonDashboard),
+  { ssr: false }
+);
 
 function MatchboxdApp() {
   const searchParams = useSearchParams();
@@ -19,8 +29,22 @@ function MatchboxdApp() {
   const [prefetchedWatchlist, setPrefetchedWatchlist] = useState<WatchlistItem[] | null>(null);
   const [isWatchlistPrefetching, setIsWatchlistPrefetching] = useState(false);
   const hasAutoStartedRef = useRef(false);
+  const matchAbortRef = useRef<AbortController | null>(null);
+  const watchlistAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      matchAbortRef.current?.abort();
+      watchlistAbortRef.current?.abort();
+    };
+  }, []);
 
   const handleStartMatch = async (u1: string, u2: string) => {
+    matchAbortRef.current?.abort();
+    watchlistAbortRef.current?.abort();
+    const matchController = new AbortController();
+    matchAbortRef.current = matchController;
+
     setIsLoading(true);
     setError(null);
     setPrefetchedWatchlist(null);
@@ -37,6 +61,7 @@ function MatchboxdApp() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username1: u1, username2: u2 }),
+        signal: matchController.signal,
       });
 
       const data: ComparisonResult & { error?: string } = await res.json();
@@ -44,6 +69,8 @@ function MatchboxdApp() {
       if (!res.ok) {
         throw new Error(data.error || "Failed to compare profiles.");
       }
+
+      if (matchController.signal.aborted) return;
 
       setMatchData(data);
       setViewState("showreel");
@@ -58,26 +85,37 @@ function MatchboxdApp() {
 
       // Prefetch watchlist recommendations in the background while Showreel plays
       if (!data.watchlistRecommendations || data.watchlistRecommendations.length === 0) {
+        const watchlistController = new AbortController();
+        watchlistAbortRef.current = watchlistController;
         setIsWatchlistPrefetching(true);
-        fetch(
-          getApiUrl(
-            `/api/watchlist?user1=${encodeURIComponent(data.user1.username)}&user2=${encodeURIComponent(
-              data.user2.username
-            )}`
-          )
-        )
+        const watchedSlugs = collectWatchedSlugs(data);
+        fetch(getApiUrl("/api/watchlist"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            user1: data.user1.username,
+            user2: data.user2.username,
+            watchedSlugs,
+          }),
+          signal: watchlistController.signal,
+        })
           .then((wRes) => (wRes.ok ? wRes.json() : null))
           .then((wData) => {
+            if (watchlistController.signal.aborted) return;
             setPrefetchedWatchlist(Array.isArray(wData?.recommendations) ? wData.recommendations : []);
           })
-          .catch(() => {
+          .catch((wErr: any) => {
+            if (wErr?.name === "AbortError" || watchlistController.signal.aborted) return;
             setPrefetchedWatchlist([]);
           })
           .finally(() => {
-            setIsWatchlistPrefetching(false);
+            if (!watchlistController.signal.aborted) {
+              setIsWatchlistPrefetching(false);
+            }
           });
       }
     } catch (err: any) {
+      if (err?.name === "AbortError" || matchController.signal.aborted) return;
       setError(err.message || "Something went wrong. Please check the usernames and try again.");
       void logComparisonToFirestore({
         user1: u1,
@@ -87,7 +125,9 @@ function MatchboxdApp() {
         status: "error",
       });
     } finally {
-      setIsLoading(false);
+      if (matchAbortRef.current === matchController) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -108,6 +148,11 @@ function MatchboxdApp() {
   };
 
   const handleReset = () => {
+    matchAbortRef.current?.abort();
+    watchlistAbortRef.current?.abort();
+    setIsLoading(false);
+    setIsWatchlistPrefetching(false);
+    setPrefetchedWatchlist(null);
     setMatchData(null);
     setViewState("hero");
     setError(null);

@@ -70,6 +70,7 @@ export interface WatchlistItem {
   slug?: string;
   letterboxdUrl: string;
   fromUser: string;
+  fromUserDisplayName?: string;
   fromUserAvatar?: string;
   targetUser?: string;
   isMutual?: boolean;

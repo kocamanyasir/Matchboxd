@@ -7,19 +7,25 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGIN || "*")
 
 export function getCorsHeaders(req?: NextRequest): Record<string, string> {
   const requestOrigin = req?.headers.get("origin") || "";
-  const allowOrigin =
-    ALLOWED_ORIGINS.includes("*") || !requestOrigin
-      ? "*"
-      : ALLOWED_ORIGINS.includes(requestOrigin)
-      ? requestOrigin
-      : ALLOWED_ORIGINS[0];
+  const isWildcard = ALLOWED_ORIGINS.includes("*") || !requestOrigin;
+  const allowOrigin = isWildcard
+    ? "*"
+    : ALLOWED_ORIGINS.includes(requestOrigin)
+    ? requestOrigin
+    : ALLOWED_ORIGINS[0];
 
-  return {
+  const headers: Record<string, string> = {
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "86400",
   };
+
+  if (!isWildcard) {
+    headers["Vary"] = "Origin";
+  }
+
+  return headers;
 }
 
 export function withCors(res: NextResponse, req?: NextRequest): NextResponse {

@@ -6,7 +6,8 @@ const nextConfig = {
       "puppeteer-extra-plugin-stealth",
       "puppeteer",
       "clone-deep",
-      "merge-deep"
+      "merge-deep",
+      "cheerio"
     ],
   },
   images: {

@@ -2,19 +2,34 @@ import { UserProfile, LetterboxdItem, ComparisonResult, MatchedMovie, Compatibil
 import { getMovieCredits, computeCinemaSynergy } from "./movie-credits";
 import { fetchTmdbFallbackDetails } from "./tmdb";
 import { XMLParser } from "fast-xml-parser";
+import * as cheerio from "cheerio";
 // [b1] Önbellekleme ve eşzamanlılık yönetimi
 import {
   b1GetUserCache,
   b1SetUserCache,
   b1GetComparisonCache,
   b1SetComparisonCache,
+  b1WithUserDeduplication,
+  b1GetInFlightUser,
+  b1TrackInFlightUser,
+  type B1CachedUserData,
 } from "./b1-cache";
 import {
   extractCleanUsername,
   slugifyLetterboxdTitle,
   normalizeTitle,
   upgradeLetterboxdAvatarUrl,
+  extractYearFromSlug,
 } from "./username-utils";
+import {
+  LETTERBOXD_DEFAULT_POSTER,
+  getLetterboxdUrl,
+  getPersonLetterboxdUrl,
+} from "./letterboxd-urls";
+import {
+  getFilmsMetadataFromFirestore,
+  saveFilmMetadataToFirestore,
+} from "./firestore-film-cache";
 import {
   resolveBoxdItUrl,
   resolveUsernameAsync,
@@ -33,6 +48,9 @@ export {
   resolveBoxdItUrl,
   resolveUsernameAsync,
   validateLetterboxdUsername,
+  LETTERBOXD_DEFAULT_POSTER,
+  getLetterboxdUrl,
+  getPersonLetterboxdUrl,
 };
 
 function decodeHtmlEntities(str: string): string {
@@ -42,65 +60,126 @@ function decodeHtmlEntities(str: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
-    .replace(/&#39;/g, "'");
+    .replace(/&#039;|&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&rsquo;|&#8217;/gi, "’")
+    .replace(/&lsquo;|&#8216;/gi, "‘")
+    .replace(/&rdquo;|&#8221;/gi, "”")
+    .replace(/&ldquo;|&#8220;/gi, "“")
+    .replace(/&ndash;|&#8211;/gi, "–")
+    .replace(/&mdash;|&#8212;/gi, "—")
+    .replace(/&nbsp;|&#160;/gi, " ");
 }
 
-export function extractRatingFromHtml(html: string): number | undefined {
-  if (!html) return undefined;
+function pickCheerioAttr($els: cheerio.Cheerio<any>, attrs: string[]): string {
+  for (let i = 0; i < $els.length; i++) {
+    const el = $els.eq(i);
+    for (const attr of attrs) {
+      const val = el.attr(attr);
+      if (val && val.trim()) {
+        return val.trim();
+      }
+    }
+  }
+  return "";
+}
 
-  // 1. rated-X class in Letterboxd HTML (where X is 1 to 10 half-stars)
-  // e.g. class="rating rated-7", class="poster-viewingdata rated-8", class="rated-3"
-  const ratedMatch = html.match(/\brated-(\d+)\b/i);
-  if (ratedMatch && ratedMatch[1]) {
-    const val = parseInt(ratedMatch[1], 10);
-    if (val >= 1 && val <= 10) {
-      return val / 2; // Always convert 1..10 half-stars to 0.5..5.0 float stars
+function isUsablePosterCandidate(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return (
+    trimmed !== "" &&
+    !trimmed.includes("spacer.gif") &&
+    !trimmed.includes("transparent.gif") &&
+    !trimmed.includes("empty-poster") &&
+    !trimmed.includes("/avatar/") &&
+    !trimmed.startsWith("data:image/gif")
+  );
+}
+
+function extractPosterSrcFromCheerio($container: cheerio.Cheerio<any>): string {
+  const candidates: (string | undefined)[] = [];
+  const $img = $container.find("img").first();
+  if ($img.length > 0) {
+    candidates.push(
+      $img.attr("data-original"),
+      $img.attr("data-src"),
+      $img.attr("data-image"),
+      $img.attr("src")
+    );
+    const srcset = $img.attr("srcset");
+    if (srcset) {
+      const firstSrc = srcset.split(",")[0]?.trim().split(/\s+/)[0];
+      if (firstSrc) candidates.push(firstSrc);
     }
   }
 
-  // 2. data-rating attribute (Letterboxd uses 1..10 half-star integer scale: data-rating="7" -> 3.5, data-rating="4" -> 2.0)
-  const dataRatingMatch = html.match(/data-rating=["'](\d+(?:\.\d+)?)["']/i);
-  if (dataRatingMatch && dataRatingMatch[1]) {
-    const val = parseFloat(dataRatingMatch[1]);
+  const $posterHolders = $container.add($container.find("[data-poster-url], [data-image], .film-poster"));
+  candidates.push(
+    pickCheerioAttr($posterHolders, ["data-poster-url", "data-image", "data-original", "data-src"])
+  );
+
+  for (const c of candidates) {
+    if (isUsablePosterCandidate(c)) {
+      return c!.trim();
+    }
+  }
+  return "";
+}
+
+function extractRatingFromCheerio(
+  $container: cheerio.Cheerio<any>
+): number | undefined {
+  // 1. rated-X class token (1..10 half-stars) — strictly inspects DOM class attributes
+  const $ratedEls = $container.filter('[class*="rated-"]').add($container.find('[class*="rated-"]'));
+  for (let i = 0; i < $ratedEls.length; i++) {
+    const classAttr = $ratedEls.eq(i).attr("class") || "";
+    const tokens = classAttr.split(/\s+/);
+    for (const token of tokens) {
+      const match = token.match(/^rated-(\d+)$/i);
+      if (match) {
+        const val = parseInt(match[1], 10);
+        if (val >= 1 && val <= 10) return val / 2;
+      }
+    }
+  }
+
+  // 2. Explicit data-rating attribute
+  const $dataRatingEl = $container.filter("[data-rating]").add($container.find("[data-rating]")).first();
+  const dataRatingRaw = $dataRatingEl.attr("data-rating");
+  if (dataRatingRaw) {
+    const val = parseFloat(dataRatingRaw);
     if (Number.isInteger(val) && val >= 1 && val <= 10) {
       return val / 2;
-    } else if (val >= 0.5 && val <= 5) {
+    } else if (!Number.isNaN(val) && val >= 0.5 && val <= 5) {
       return val;
     }
   }
 
-  // 3. Unicode star parsing inside rating container (e.g. <span class="rating">★★★½</span>)
-  const starSpanMatch = html.match(/<span[^>]*class=["'][^"']*rating[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
-  if (starSpanMatch && starSpanMatch[1]) {
-    const starText = starSpanMatch[1];
-    const fullStars = (starText.match(/★/g) || []).length;
-    const halfStar = /½|&frac12;|\u00BD/.test(starText) ? 0.5 : 0;
-    if (fullStars > 0 || halfStar > 0) {
-      return fullStars + halfStar;
-    }
+  // 3. Unicode star parsing inside rating container
+  const starSpanText = $container.find("span.rating").first().text();
+  if (starSpanText) {
+    const fullStars = (starSpanText.match(/★/g) || []).length;
+    const halfStar = /½|\u00BD/.test(starSpanText) ? 0.5 : 0;
+    const total = fullStars + halfStar;
+    if (total > 0 && total <= 5) return total;
   }
 
   // 4. Unicode star parsing in viewingdata paragraph
-  const viewingDataMatch = html.match(/<p[^>]*class=["'][^"']*poster-viewingdata[^"']*["'][^>]*>([\s\S]*?)<\/p>/i);
-  if (viewingDataMatch && viewingDataMatch[1]) {
-    const text = viewingDataMatch[1];
-    const fullStars = (text.match(/★/g) || []).length;
-    const halfStar = /½|&frac12;|\u00BD/.test(text) ? 0.5 : 0;
-    if (fullStars > 0 || halfStar > 0) {
-      return fullStars + halfStar;
-    }
-  }
-
-  // 5. Fallback: Any unicode stars in the html snippet
-  const fullStars = (html.match(/★/g) || []).length;
-  const halfStar = /½|&frac12;|\u00BD/.test(html) ? 0.5 : 0;
-  if (fullStars > 0 || halfStar > 0) {
+  const viewingDataText = $container.find("p.poster-viewingdata").first().text();
+  if (viewingDataText) {
+    const fullStars = (viewingDataText.match(/★/g) || []).length;
+    const halfStar = /½|\u00BD/.test(viewingDataText) ? 0.5 : 0;
     const total = fullStars + halfStar;
-    if (total <= 5) return total;
+    if (total > 0 && total <= 5) return total;
   }
 
   return undefined;
+}
+
+export function extractRatingFromHtml(html: string): number | undefined {
+  if (!html) return undefined;
+  const $ = cheerio.load(html);
+  return extractRatingFromCheerio($.root());
 }
 
 export function extractAttr(html: string, attrName: string): string {
@@ -129,13 +208,11 @@ export function extractAttr(html: string, attrName: string): string {
 
 export function extractImgAlt(html: string): string {
   if (!html) return "";
-  const imgMatch = html.match(/<img\s+[^>]*>/i);
-  if (!imgMatch) return "";
-  return extractAttr(imgMatch[0], "alt");
+  const $ = cheerio.load(html);
+  return $("img").first().attr("alt") || "";
 }
 
-export const LETTERBOXD_DEFAULT_POSTER =
-  "https://s.ltrbxd.com/static/images/empty-poster-500x750.png";
+// LETTERBOXD_DEFAULT_POSTER imported and re-exported from ./letterboxd-urls
 
 export function formatLetterboxdPosterUrl(rawUrl: string): string {
   if (!rawUrl) return "";
@@ -151,99 +228,63 @@ export function formatLetterboxdPosterUrl(rawUrl: string): string {
 
 export function extractImgSrc(html: string): string {
   if (!html) return "";
-  const imgMatch = html.match(/<img\s+[^>]*>/i);
-  const imgTag = imgMatch ? imgMatch[0] : "";
-
-  const candidates: (string | undefined)[] = [];
-
-  if (imgTag) {
-    // Collect candidate attributes from <img> tag (priority: data-original, data-src, data-image, src)
-    candidates.push(
-      extractAttr(imgTag, "data-original"),
-      extractAttr(imgTag, "data-src"),
-      extractAttr(imgTag, "data-image"),
-      extractAttr(imgTag, "src")
-    );
-
-    const srcset = extractAttr(imgTag, "srcset");
-    if (srcset) {
-      const firstSrc = srcset.split(",")[0]?.trim().split(" ")[0];
-      if (firstSrc) candidates.push(firstSrc);
-    }
-  }
-
-  // Also check container attributes (e.g. data-poster-url or data-image on container)
-  const containerPoster =
-    extractAttr(html, "data-poster-url") ||
-    extractAttr(html, "data-image") ||
-    extractAttr(html, "data-original");
-  if (containerPoster) candidates.push(containerPoster);
-
-  // Return the first candidate that is not an empty/spacer placeholder or avatar
-  for (const c of candidates) {
-    if (
-      c &&
-      typeof c === "string" &&
-      c.trim() !== "" &&
-      !c.includes("spacer.gif") &&
-      !c.includes("transparent.gif") &&
-      !c.includes("empty-poster") &&
-      !c.includes("/avatar/") &&
-      !c.startsWith("data:image/gif")
-    ) {
-      return c.trim();
-    }
-  }
-
-  return "";
+  const $ = cheerio.load(html);
+  return extractPosterSrcFromCheerio($.root());
 }
 
 export function parseFilmsFromHtml(html: string): LetterboxdItem[] {
   const items: LetterboxdItem[] = [];
+  if (!html) return items;
 
-  // Match complete <li> poster items so poster-viewingdata containing rating is captured
-  const liMatches = Array.from(
-    html.matchAll(
-      /<li[^>]*class=["'][^"']*(?:griditem|grid-item|poster-container|film-poster|poster)[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi
-    )
-  );
+  const $ = cheerio.load(html);
+  const $lis = $("li.griditem, li.grid-item, li.poster-container, li.film-poster, li.poster");
 
-  for (const match of liMatches) {
-    const liHtml = match[1];
+  $lis.each((_, el) => {
+    const $li = $(el);
+    if ($li.parents("li.griditem, li.grid-item, li.poster-container, li.film-poster, li.poster").length > 0) {
+      return;
+    }
 
-    const filmNameAttr =
-      extractAttr(liHtml, "data-item-full-display-name") ||
-      extractAttr(liHtml, "data-film-name") ||
-      extractAttr(liHtml, "data-item-name") ||
-      extractAttr(liHtml, "data-name") ||
-      extractAttr(liHtml, "data-title") ||
-      extractAttr(liHtml, "data-original-title");
+    const $metaEls = $li.add(
+      $li.find(
+        "[data-item-full-display-name], [data-film-name], [data-item-name], [data-film-slug], [data-item-slug], [data-slug], [data-target-link], [data-item-link], .film-poster, .react-component"
+      )
+    );
 
-    const slugAttr =
-      extractAttr(liHtml, "data-film-slug") ||
-      extractAttr(liHtml, "data-item-slug") ||
-      extractAttr(liHtml, "data-slug");
+    const filmNameAttr = pickCheerioAttr($metaEls, [
+      "data-item-full-display-name",
+      "data-film-name",
+      "data-item-name",
+      "data-name",
+      "data-title",
+      "data-original-title",
+    ]);
 
-    const targetLinkAttr =
-      extractAttr(liHtml, "data-target-link") ||
-      extractAttr(liHtml, "data-item-link");
+    const slugAttr = pickCheerioAttr($metaEls, [
+      "data-film-slug",
+      "data-item-slug",
+      "data-slug",
+    ]);
 
-    const hrefMatch = liHtml.match(/href=["'](\/film\/[^"']+\/)["']/i);
-    const imgAlt = extractImgAlt(liHtml);
-    const rawImgSrc = extractImgSrc(liHtml);
+    const targetLinkAttr = pickCheerioAttr($metaEls, [
+      "data-target-link",
+      "data-item-link",
+    ]);
 
-    const yearAttr =
-      extractAttr(liHtml, "data-film-release-year") ||
-      extractAttr(liHtml, "data-release-year") ||
-      extractAttr(liHtml, "data-year");
+    const hrefAttr = $li.find('a[href*="/film/"]').first().attr("href") || "";
+    const imgAlt = $li.find("img").first().attr("alt")?.trim() || "";
+    const rawImgSrc = extractPosterSrcFromCheerio($li);
 
-    if (filmNameAttr || slugAttr || targetLinkAttr || hrefMatch || imgAlt) {
-      const rawName = filmNameAttr || imgAlt;
-      const fullName = decodeHtmlEntities(rawName);
+    const yearAttr = pickCheerioAttr($metaEls, [
+      "data-film-release-year",
+      "data-release-year",
+      "data-year",
+    ]);
 
+    if (filmNameAttr || slugAttr || targetLinkAttr || hrefAttr || imgAlt) {
+      const fullName = decodeHtmlEntities(filmNameAttr || imgAlt);
       let filmTitle = fullName;
 
-      // Clean up common "Poster for X" alt attribute patterns
       if (filmTitle) {
         filmTitle = filmTitle
           .replace(/^(poster for|a poster for)\s+/i, "")
@@ -266,43 +307,46 @@ export function parseFilmsFromHtml(html: string): LetterboxdItem[] {
       }
 
       let extractedSlug = slugAttr ? slugAttr.trim().toLowerCase() : "";
-      const targetLink = targetLinkAttr || (hrefMatch ? hrefMatch[1] : "");
+      const targetLink = targetLinkAttr || hrefAttr;
 
       // Canonical link içerisindeki slug (örn: /film/whiplash-2014/), yıl eki ile isim benzerliğini çözer
       if (targetLink && targetLink.includes("/film/")) {
         const m = targetLink.match(/\/film\/([^\/]+)\//);
         if (m && m[1]) {
           const canonicalLinkSlug = m[1].trim().toLowerCase();
-          if (!extractedSlug || (canonicalLinkSlug.endsWith(`-${filmYear}`) && !extractedSlug.endsWith(`-${filmYear}`))) {
+          if (
+            !extractedSlug ||
+            (canonicalLinkSlug.endsWith(`-${filmYear}`) && !extractedSlug.endsWith(`-${filmYear}`))
+          ) {
             extractedSlug = canonicalLinkSlug;
           }
         }
       }
 
       if (!filmYear && extractedSlug) {
-        const sm = extractedSlug.match(/-(\d{4})$/);
-        if (sm) {
-          filmYear = Number(sm[1]);
-        }
+        filmYear = extractYearFromSlug(extractedSlug, filmTitle);
       }
 
       // 1. BENZERSİZ KİMLİK: Letterboxd slug zorunlu
-      if (!extractedSlug) continue;
+      if (!extractedSlug) return;
       const slug = extractedSlug;
 
-      const memberRating = extractRatingFromHtml(liHtml);
+      const memberRating = extractRatingFromCheerio($li);
       const link = targetLink
-        ? (targetLink.startsWith("http") ? targetLink : `https://letterboxd.com${targetLink.startsWith("/") ? "" : "/"}${targetLink}`)
+        ? targetLink.startsWith("http")
+          ? targetLink
+          : `https://letterboxd.com${targetLink.startsWith("/") ? "" : "/"}${targetLink}`
         : `https://letterboxd.com/film/${slug}/`;
 
-      // 2. AFİŞ VE 3. YEDEKLEME (FALLBACK)
-      // ÖNEMLİ: DOM'da henüz LazyPoster hydrate edilmemişse (empty-poster ise) slug'dan tahmini URL üretme;
-      // çünkü sm/upload veya farklı dosya adlı afişlerde 403 ya da eski/yanlış afiş üretir.
-      // Bunun yerine varsayılan placeholder bırakılır ve ensureAuthenticPosters resmi Letterboxd JSON-LD'den çözer.
       let posterUrl: string = LETTERBOXD_DEFAULT_POSTER;
       if (rawImgSrc) {
         const formatted = formatLetterboxdPosterUrl(rawImgSrc);
-        if (formatted && !formatted.includes("avatar") && !formatted.includes("spacer") && !formatted.includes("empty-poster")) {
+        if (
+          formatted &&
+          !formatted.includes("avatar") &&
+          !formatted.includes("spacer") &&
+          !formatted.includes("empty-poster")
+        ) {
           posterUrl = formatted;
         }
       }
@@ -319,7 +363,7 @@ export function parseFilmsFromHtml(html: string): LetterboxdItem[] {
         posterUrl,
       });
     }
-  }
+  });
 
   return items;
 }
@@ -427,36 +471,33 @@ export function parseProfileDetailsFromHtml(
   let avatarUrl: string | undefined = undefined;
 
   if (html) {
-    // 1. Display Name from h1 or profile-name or title tags
-    const h1Match = html.match(/<h1[^>]*class=["'][^"']*(?:title-1|profile-name|name)[^"']*["'][^>]*>([\s\S]*?)<\/h1>/i);
-    if (h1Match && h1Match[1]) {
-      const cleanH1 = decodeHtmlEntities(h1Match[1].replace(/<[^>]+>/g, "").trim());
+    const $ = cheerio.load(html);
+
+    // 1. Display Name from profile header DOM elements first
+    const nameSelectors = [
+      "h1.profile-name",
+      "h1.title-1",
+      "h1.name",
+      ".profile-header h1",
+      ".profile-name",
+      ".display-name",
+    ];
+    for (const sel of nameSelectors) {
+      const candidate = $(sel).first().text().trim();
       if (
-        cleanH1 &&
-        !cleanH1.toLowerCase().includes("letterboxd") &&
-        !cleanH1.toLowerCase().startsWith("films by")
+        candidate &&
+        !candidate.toLowerCase().includes("letterboxd") &&
+        !candidate.toLowerCase().startsWith("films by")
       ) {
-        displayName = cleanH1;
+        displayName = decodeHtmlEntities(candidate);
+        break;
       }
     }
 
     if (!displayName) {
-      const profileNameMatch = html.match(/class=["'][^"']*(?:profile-name|display-name)[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|div|h1|h2|p)>/i);
-      if (profileNameMatch && profileNameMatch[1]) {
-        const cleanName = decodeHtmlEntities(profileNameMatch[1].replace(/<[^>]+>/g, "").trim());
-        if (cleanName && !cleanName.toLowerCase().includes("letterboxd")) {
-          displayName = cleanName;
-        }
-      }
-    }
-
-    if (!displayName) {
-      const ogTitleMatch =
-        html.match(/<meta[^>]*property=["']og:title["'][^>]*content=["'](.*?)["']/i) ||
-        html.match(/<meta[^>]*content=["'](.*?)["'][^>]*property=["']og:title["']/i);
-      if (ogTitleMatch && ogTitleMatch[1]) {
-        const titleContent = decodeHtmlEntities(ogTitleMatch[1]);
-        const cleanTitle = titleContent
+      const ogTitle = $('meta[property="og:title"]').attr("content")?.trim();
+      if (ogTitle) {
+        const cleanTitle = decodeHtmlEntities(ogTitle)
           .replace(/’s\s+(?:profile|films|diary|watchlist|reviews|activity)[\s\S]*/i, "")
           .replace(/'s\s+(?:profile|films|diary|watchlist|reviews|activity)[\s\S]*/i, "")
           .replace(/^films\s+logged\s+by\s+/i, "")
@@ -469,39 +510,52 @@ export function parseProfileDetailsFromHtml(
       }
     }
 
-    // 2. Avatar URL extraction from Letterboxd CDN
-    const ltrbxdAvatarMatch = html.match(/(https?:\/\/[as]\.ltrbxd\.com\/(?:resized\/)?avatar\/[^\s"'>]+)/i);
-    if (ltrbxdAvatarMatch && ltrbxdAvatarMatch[1]) {
-      avatarUrl = decodeHtmlEntities(ltrbxdAvatarMatch[1]);
+    const isUsableAvatar = (src?: string): boolean =>
+      Boolean(
+        src &&
+          !src.includes("letterboxd-logo") &&
+          !src.includes("default-avatar") &&
+          !src.includes("default-share") &&
+          !src.includes("avatar220") &&
+          !src.includes("avatar80") &&
+          !src.includes("avatar-0-80") &&
+          !src.includes("empty")
+      );
+
+    // 2. Profil avatarını ÖNCE gerçek DOM profil avatar kapsayıcılarından oku (yanlış/yorum avatarını önler)
+    const $avatarImgs = $(
+      ".profile-avatar img, .profile-header .avatar img, .profile-header img.avatar, a.avatar img, span.avatar img, .avatar img, main img[src*='/avatar/']"
+    );
+    for (let i = 0; i < $avatarImgs.length; i++) {
+      const $img = $avatarImgs.eq(i);
+      const src = $img.attr("data-src") || $img.attr("src") || "";
+      if (isUsableAvatar(src)) {
+        avatarUrl = decodeHtmlEntities(src.trim());
+        break;
+      }
     }
 
+    // 3. OpenGraph / Twitter image fallback
     if (!avatarUrl) {
-      const ogImgMatch =
-        html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["'](.*?)["']/i) ||
-        html.match(/<meta[^>]*content=["'](.*?)["'][^>]*property=["']og:image["']/i) ||
-        html.match(/<meta[^>]*name=["']twitter:image["'][^>]*content=["'](.*?)["']/i) ||
-        html.match(/<meta[^>]*content=["'](.*?)["'][^>]*name=["']twitter:image["']/i);
-      if (ogImgMatch && ogImgMatch[1]) {
-        const imgUrl = decodeHtmlEntities(ogImgMatch[1]);
-        if (
-          !imgUrl.includes("letterboxd-logo") &&
-          !imgUrl.includes("default-avatar") &&
-          !imgUrl.includes("default-share") &&
-          !imgUrl.includes("avatar220") &&
-          !imgUrl.includes("avatar80")
-        ) {
-          avatarUrl = imgUrl;
+      const metaImgs = [
+        $('meta[property="og:image"]').attr("content"),
+        $('meta[name="twitter:image"]').attr("content"),
+      ];
+      for (const mImg of metaImgs) {
+        if (mImg && isUsableAvatar(mImg)) {
+          avatarUrl = decodeHtmlEntities(mImg.trim());
+          break;
         }
       }
     }
 
+    // 4. Son çare: CDN avatar linki
     if (!avatarUrl) {
-      const avatarImgMatch = html.match(/<div[^>]*class=["'][^"']*profile-avatar[^"']*["'][^>]*>[\s\S]*?<img[^>]*src=["']([^"']+)["']/i);
-      if (avatarImgMatch && avatarImgMatch[1]) {
-        const src = decodeHtmlEntities(avatarImgMatch[1]);
-        if (!src.includes("avatar220") && !src.includes("avatar80") && !src.includes("empty")) {
-          avatarUrl = src;
-        }
+      const ltrbxdAvatarMatch = html.match(
+        /(https?:\/\/[as]\.ltrbxd\.com\/(?:resized\/)?avatar\/[^\s"'>]+)/i
+      );
+      if (ltrbxdAvatarMatch?.[1] && isUsableAvatar(ltrbxdAvatarMatch[1])) {
+        avatarUrl = decodeHtmlEntities(ltrbxdAvatarMatch[1]);
       }
     }
   }
@@ -571,74 +625,81 @@ export async function fetchLetterboxdAvatar(cleanUsername: string): Promise<stri
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function parseTotalFilmsCount(html: string, username: string): number | null {
+  if (!html) return null;
   const cleanUser = username.toLowerCase();
+  const $ = cheerio.load(html);
 
-  // Pattern 0: Tooltip or data-original-title / title (modern Letterboxd: data-original-title="349&nbsp;films")
-  const p0 = /(?:data-original-title|title)=["']([0-9,]+)&nbsp;films["']/i;
-  const m0 = html.match(p0);
-  if (m0 && m0[1]) {
-    const num = parseInt(m0[1].replace(/[^\d]/g, ""), 10);
-    if (!isNaN(num) && num > 0) return num;
-  }
+  const parseIntStrict = (raw?: string | null): number | null => {
+    if (!raw) return null;
+    const digits = raw.replace(/[^\d]/g, "");
+    if (!digits) return null;
+    const num = parseInt(digits, 10);
+    return !isNaN(num) && num > 0 ? num : null;
+  };
 
-  // Pattern 0b: Any &nbsp;films
-  const p0b = /([0-9,]+)&nbsp;films/i;
-  const m0b = html.match(p0b);
-  if (m0b && m0b[1]) {
-    const num = parseInt(m0b[1].replace(/[^\d]/g, ""), 10);
-    if (!isNaN(num) && num > 0) return num;
-  }
-
-  // Pattern 1: Link with href containing /username/films/ and span.count
-  const p1 = new RegExp(
-    `href=["'][^"']*\\/${cleanUser}\\/films\\/["'][^>]*>[\\s\\S]*?<span[^>]*class=["'][^"']*count[^"']*["'][^>]*>([\\d,\\.\\s]+)<\\/span>`,
-    "i"
+  // 1. Tooltip (data-original-title / title="349 films") üzerinde profil istatistikleri / nav
+  const $tooltipEls = $(
+    '.profile-stats [data-original-title], .profile-stats [title], nav [data-original-title], nav [title], a[href*="/films/"][data-original-title], a[href*="/films/"][title], [data-original-title], [title]'
   );
-  const m1 = html.match(p1);
-  if (m1 && m1[1]) {
-    const num = parseInt(m1[1].replace(/[^\d]/g, ""), 10);
-    if (!isNaN(num) && num > 0) return num;
-  }
-
-  // Pattern 2: Any link to /films/ with span.count
-  const p2 = /href=["'][^"']*\/(?:films|films\/page\/\d+)\/["'][^>]*>[\s\S]*?<span[^>]*class=["'][^"']*count[^"']*["'][^>]*>([\d,\.\s]+)<\/span>/i;
-  const m2 = html.match(p2);
-  if (m2 && m2[1]) {
-    const num = parseInt(m2[1].replace(/[^\d]/g, ""), 10);
-    if (!isNaN(num) && num > 0) return num;
-  }
-
-  // Pattern 3: Films heading span.count
-  const p3 = /Films<\/a>\s*<span[^>]*class=["'][^"']*count[^"']*["'][^>]*>([\d,\.\s]+)<\/span>/i;
-  const m3 = html.match(p3);
-  if (m3 && m3[1]) {
-    const num = parseInt(m3[1].replace(/[^\d]/g, ""), 10);
-    if (!isNaN(num) && num > 0) return num;
-  }
-
-  // Pattern 4: Profile stats definition "films"
-  const p4 = /<span[^>]*class=["'][^"']*value[^"']*["'][^>]*>([\d,\.\s]+)<\/span>\s*<span[^>]*class=["'][^"']*definition[^"']*["'][^>]*>films<\/span>/i;
-  const m4 = html.match(p4);
-  if (m4 && m4[1]) {
-    const num = parseInt(m4[1].replace(/[^\d]/g, ""), 10);
-    if (!isNaN(num) && num > 0) return num;
-  }
-
-  // Pattern 5: "X films"
-  const p5 = /([\d,]+)\s+films/i;
-  const m5 = html.match(p5);
-  if (m5 && m5[1]) {
-    const num = parseInt(m5[1].replace(/[^\d]/g, ""), 10);
-    if (!isNaN(num) && num > 0) return num;
-  }
-
-  // Pattern 6: Direct pagination link count (max page * 72)
-  const pageMatches = Array.from(html.matchAll(/\/films\/page\/(\d+)\//gi));
-  if (pageMatches.length > 0) {
-    const pageNums = pageMatches.map((m) => parseInt(m[1], 10)).filter((n) => !isNaN(n));
-    if (pageNums.length > 0) {
-      return Math.max(...pageNums) * 72;
+  for (let i = 0; i < $tooltipEls.length; i++) {
+    const tip = ($tooltipEls.eq(i).attr("data-original-title") || $tooltipEls.eq(i).attr("title") || "").replace(
+      /\u00a0/g,
+      " "
+    );
+    const m = tip.match(/^([\d,.\s]+)\s+films$/i);
+    if (m?.[1]) {
+      const n = parseIntStrict(m[1]);
+      if (n) return n;
     }
+  }
+
+  // 2. .profile-statistic içinde "films" tanımı olan istatistik kutusu
+  const $stats = $(".profile-statistic, .profile-stats li, .profile-stats a");
+  for (let i = 0; i < $stats.length; i++) {
+    const $el = $stats.eq(i);
+    const defText = $el.find(".definition").text().trim().toLowerCase();
+    const linkHref = $el.attr("href") || $el.find("a").attr("href") || "";
+    if (defText === "films" || linkHref.includes(`/${cleanUser}/films/`)) {
+      const valText = $el.find(".value, span.count").first().text();
+      const n = parseIntStrict(valText);
+      if (n) return n;
+    }
+  }
+
+  // 3. Kullanıcı filmleri bağlantısı içindeki span.count
+  const $userFilmLinks = $(`a[href*="/${cleanUser}/films/"], a[href$="/films/"]`);
+  for (let i = 0; i < $userFilmLinks.length; i++) {
+    const $a = $userFilmLinks.eq(i);
+    const href = ($a.attr("href") || "").toLowerCase();
+    if (href.includes("/films/page/") || href.includes("/films/rated/")) continue;
+    const countText =
+      $a.find("span.count, .value").first().text() ||
+      $a.parent().find("span.count, .value").first().text();
+    const n = parseIntStrict(countText);
+    if (n) return n;
+  }
+
+  // 4. "Films" başlığı yanındaki span.count
+  const $filmsLink = $("a").filter((_, el) => $(el).text().trim().toLowerCase() === "films").first();
+  if ($filmsLink.length > 0) {
+    const n = parseIntStrict(
+      $filmsLink.find("span.count").text() || $filmsLink.next("span.count").text() || $filmsLink.parent().find("span.count").text()
+    );
+    if (n) return n;
+  }
+
+  // 5. Sayfalama bağlantılarından tahmini toplam (max page * 72)
+  let maxPage = 0;
+  $('a[href*="/films/page/"]').each((_, el) => {
+    const href = $(el).attr("href") || "";
+    const m = href.match(/\/films\/page\/(\d+)\//i);
+    if (m?.[1]) {
+      const p = parseInt(m[1], 10);
+      if (!isNaN(p) && p > maxPage) maxPage = p;
+    }
+  });
+  if (maxPage > 0) {
+    return maxPage * 72;
   }
 
   return null;
@@ -694,6 +755,9 @@ export async function fetchUserFilms(
         if (page === 1) {
           throw new Error(`@${cleanUsername} filmleri Letterboxd'den alınamadı (HTTP ${res.status}).`);
         }
+        if (res.status === 404) {
+          break;
+        }
         continue;
       }
 
@@ -716,6 +780,9 @@ export async function fetchUserFilms(
       items.forEach(addItem);
     } catch (err: any) {
       console.warn(`[@${cleanUsername}] Error fetching page ${page}:`, err);
+      if (err?.message?.includes("Letterboxd şu an yoğun")) {
+        throw err;
+      }
       if (page === 1) {
         throw new Error(`@${cleanUsername} filmleri yüklenirken bağlantı hatası oluştu: ${err.message || "Sayfa 1 alınamadı."}`);
       }
@@ -805,17 +872,31 @@ export async function fetchLetterboxdProfile(
     };
   }
 
-  // [u1] Saf HTTP Modu: Puppeteer yerine doğrudan optimize edilmiş fetchUserFilms çalıştırılır
+  // [u1] Saf HTTP Modu + [b1] In-flight Deduplication
   const getFilmsData = async () => {
-    if (!ENABLE_PURE_HTTP_U1 && typeof window === "undefined") {
-      try {
-        const { fetchUserFilmsWithBrowser } = await import("./puppeteer-scraper");
-        return await fetchUserFilmsWithBrowser(cleanUsername, maxPages, signal);
-      } catch (e) {
-        return await fetchUserFilms(cleanUsername, maxPages);
+    return b1WithUserDeduplication(cleanUsername, async () => {
+      if (!ENABLE_PURE_HTTP_U1 && typeof window === "undefined") {
+        try {
+          const { fetchUserFilmsWithBrowser } = await import("./puppeteer-scraper");
+          return await fetchUserFilmsWithBrowser(cleanUsername, maxPages, signal);
+        } catch (e: any) {
+          if (
+            e?.message &&
+            (e.message.includes("gizli") ||
+              e.message.includes("bulunamadı") ||
+              e.message.includes("404") ||
+              e.message.includes("Page not found") ||
+              e.message.includes("Aborted") ||
+              e.message.includes("iptal edildi") ||
+              e.message.includes("yoğun"))
+          ) {
+            throw e;
+          }
+          return await fetchUserFilms(cleanUsername, maxPages);
+        }
       }
-    }
-    return await fetchUserFilms(cleanUsername, maxPages);
+      return await fetchUserFilms(cleanUsername, maxPages);
+    });
   };
 
   const [avatarUrlFromMicro, filmsData] = await Promise.all([
@@ -865,36 +946,44 @@ export function parseWatchlistHtml(
   seenSlugs: Set<string>
 ): WatchlistItem[] {
   const items: WatchlistItem[] = [];
-  const liMatches = Array.from(
-    html.matchAll(
-      /<li[^>]*class=["'][^"']*(?:griditem|poster-container)[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi
-    )
-  );
+  if (!html) return items;
 
-  for (const match of liMatches) {
-    const liHtml = match[1];
-    let slug =
-      extractAttr(liHtml, "data-item-slug") ||
-      extractAttr(liHtml, "data-film-slug") ||
-      extractAttr(liHtml, "data-slug");
+  const $ = cheerio.load(html);
+  const $lis = $("li.griditem, li.grid-item, li.poster-container, li.film-poster");
 
-    if (!slug) {
-      const linkMatch =
-        liHtml.match(/data-target-link=["']\/film\/([^\/]+)\/["']/i) ||
-        liHtml.match(/href=["']\/film\/([^\/]+)\/["']/i);
-      if (linkMatch) slug = linkMatch[1];
+  $lis.each((_, el) => {
+    const $li = $(el);
+    if ($li.parents("li.griditem, li.grid-item, li.poster-container, li.film-poster").length > 0) {
+      return;
     }
 
-    if (!slug) continue;
+    const $metaEls = $li.add(
+      $li.find(
+        "[data-item-slug], [data-film-slug], [data-slug], [data-target-link], [data-item-link], [data-item-full-display-name], [data-item-name], [data-film-name], .film-poster, .react-component"
+      )
+    );
+
+    let slug = pickCheerioAttr($metaEls, ["data-item-slug", "data-film-slug", "data-slug"]);
+
+    if (!slug) {
+      const targetLink =
+        pickCheerioAttr($metaEls, ["data-target-link", "data-item-link"]) ||
+        $li.find('a[href*="/film/"]').first().attr("href") ||
+        "";
+      const linkMatch = targetLink.match(/\/film\/([^\/]+)\//i);
+      if (linkMatch?.[1]) slug = linkMatch[1];
+    }
+
+    if (!slug) return;
     const cleanSlug = slug.toLowerCase().trim();
-    if (seenSlugs.has(cleanSlug)) continue;
+    if (seenSlugs.has(cleanSlug)) return;
     seenSlugs.add(cleanSlug);
 
-    const fullName =
-      extractAttr(liHtml, "data-item-full-display-name") ||
-      extractAttr(liHtml, "data-item-name") ||
-      extractAttr(liHtml, "data-film-name") ||
-      "";
+    const fullName = pickCheerioAttr($metaEls, [
+      "data-item-full-display-name",
+      "data-item-name",
+      "data-film-name",
+    ]);
 
     let filmTitle = decodeHtmlEntities(fullName);
     let filmYear: number | undefined = undefined;
@@ -904,38 +993,38 @@ export function parseWatchlistHtml(
       filmYear = parseInt(yearInTitle[1], 10);
       filmTitle = filmTitle.replace(/\s*\(\d{4}\)$/, "").trim();
     } else {
-      const yearAttr =
-        extractAttr(liHtml, "data-film-release-year") ||
-        extractAttr(liHtml, "data-release-year") ||
-        extractAttr(liHtml, "data-year");
+      const yearAttr = pickCheerioAttr($metaEls, [
+        "data-film-release-year",
+        "data-release-year",
+        "data-year",
+      ]);
       if (yearAttr && /^\d{4}$/.test(yearAttr)) {
         filmYear = parseInt(yearAttr, 10);
       }
     }
 
     if (!filmTitle) {
-      const alt = extractImgAlt(liHtml);
-      if (alt) filmTitle = decodeHtmlEntities(alt);
+      const alt = $li.find("img").first().attr("alt");
+      if (alt) filmTitle = decodeHtmlEntities(alt.trim());
     }
 
-    // Poster URL extraction
     let posterUrl = "";
-    const rawImgSrc = extractImgSrc(liHtml);
+    const rawImgSrc = extractPosterSrcFromCheerio($li);
     if (rawImgSrc && !rawImgSrc.includes("empty-poster") && !rawImgSrc.includes("spacer")) {
       posterUrl = formatLetterboxdPosterUrl(rawImgSrc);
     }
 
     if (!posterUrl) {
-      // Letterboxd LazyPoster UID resolver
+      const liSerialized = $li.html() || "";
       const uidMatch =
-        liHtml.match(/uid&quot;:&quot;film:(\d+)&quot;/i) ||
-        liHtml.match(/"uid":\s*"film:(\d+)"/i);
+        liSerialized.match(/uid&quot;:&quot;film:(\d+)&quot;/i) ||
+        liSerialized.match(/"uid":\s*"film:(\d+)"/i);
       if (uidMatch) {
         const filmId = uidMatch[1];
         const pathParts = filmId.split("").join("/");
         const cacheMatch =
-          liHtml.match(/cacheBustingKey&quot;:&quot;([^&"]+)&quot;/i) ||
-          liHtml.match(/"cacheBustingKey":\s*"([^"]+)"/i);
+          liSerialized.match(/cacheBustingKey&quot;:&quot;([^&"]+)&quot;/i) ||
+          liSerialized.match(/"cacheBustingKey":\s*"([^"]+)"/i);
         const cacheKey = cacheMatch ? cacheMatch[1] : "";
         posterUrl = `https://a.ltrbxd.com/resized/film-poster/${pathParts}/${filmId}-${cleanSlug}-0-500-0-750-crop.jpg${
           cacheKey ? `?v=${cacheKey}` : ""
@@ -955,60 +1044,57 @@ export function parseWatchlistHtml(
       letterboxdUrl: `https://letterboxd.com/film/${cleanSlug}/`,
       fromUser: cleanUsername,
     });
-  }
+  });
 
   return items;
 }
 
-/**
- * Letterboxd kullanıcısının izleme listesini (Watchlist) çeker:
- * https://letterboxd.com/<username>/watchlist/
- * Varsa 2. sayfayı da alarak rastgele öneri havuzunu zenginleştirir.
- */
-export async function fetchUserWatchlist(username: string): Promise<WatchlistItem[]> {
+async function fetchWatchlistHttpOnly(
+  cleanUsername: string,
+  signal?: AbortSignal
+): Promise<{ items: WatchlistItem[]; needsBrowser: boolean }> {
   try {
-    const cleanUsername = await resolveUsernameAsync(username);
+    if (!cleanUsername || signal?.aborted) {
+      return { items: [], needsBrowser: false };
+    }
+
     const url = `https://letterboxd.com/${cleanUsername}/watchlist/`;
     const res = await fetch(url, {
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       },
+      signal,
     });
 
     if (!res.ok) {
-      if ((res.status === 403 || res.status === 429) && typeof window === "undefined") {
-        console.warn(`[watchlist] ${cleanUsername} HTTP ${res.status} (Cloudflare), Puppeteer jeneratörüne geçiliyor...`);
-        const { fetchWatchlistWithBrowser } = await import("./puppeteer-scraper");
-        return await fetchWatchlistWithBrowser(cleanUsername);
+      if (res.status === 403 || res.status === 429) {
+        return { items: [], needsBrowser: true };
       }
       console.warn(`[watchlist] Failed to fetch watchlist for ${cleanUsername}: ${res.status}`);
-      return [];
+      return { items: [], needsBrowser: false };
     }
 
     const html = await res.text();
-    if (
-      (html.includes("Just a moment...") || html.includes("cf-browser-verification")) &&
-      typeof window === "undefined"
-    ) {
-      console.warn(`[watchlist] ${cleanUsername} Cloudflare challenge tespit edildi, Puppeteer jeneratörüne geçiliyor...`);
-      const { fetchWatchlistWithBrowser } = await import("./puppeteer-scraper");
-      return await fetchWatchlistWithBrowser(cleanUsername);
+    if (html.includes("Just a moment...") || html.includes("cf-browser-verification")) {
+      return { items: [], needsBrowser: true };
     }
+
     const seenSlugs = new Set<string>();
     const items = parseWatchlistHtml(html, cleanUsername, seenSlugs);
 
-    // Eğer 2. ve 3. sayfalar varsa, aday havuzunu genişletmek için çek
     for (let page = 2; page <= 3; page++) {
+      if (signal?.aborted) break;
       if (html.includes(`/watchlist/page/${page}/`) || (page === 2 && html.includes("paginate-next"))) {
         try {
           const pageRes = await fetch(`https://letterboxd.com/${cleanUsername}/watchlist/page/${page}/`, {
             headers: {
               "User-Agent":
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-              "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+              Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
+            signal,
           });
           if (pageRes.ok) {
             const pageHtml = await pageRes.text();
@@ -1017,6 +1103,8 @@ export async function fetchUserWatchlist(username: string): Promise<WatchlistIte
             if (!pageHtml.includes(`/watchlist/page/${page + 1}/`) && !pageHtml.includes("paginate-next")) {
               break;
             }
+          } else {
+            break;
           }
         } catch {
           break;
@@ -1026,11 +1114,72 @@ export async function fetchUserWatchlist(username: string): Promise<WatchlistIte
       }
     }
 
+    return { items, needsBrowser: false };
+  } catch (err: any) {
+    if (err?.name === "AbortError" || signal?.aborted) {
+      return { items: [], needsBrowser: false };
+    }
+    console.warn(`[watchlist] Error fetching watchlist for ${cleanUsername}:`, err);
+    return { items: [], needsBrowser: false };
+  }
+}
+
+/**
+ * Letterboxd kullanıcısının izleme listesini (Watchlist) çeker:
+ * https://letterboxd.com/<username>/watchlist/
+ */
+export async function fetchUserWatchlist(username: string): Promise<WatchlistItem[]> {
+  try {
+    const cleanUsername = await resolveUsernameAsync(username);
+    const { items, needsBrowser } = await fetchWatchlistHttpOnly(cleanUsername);
+    if (needsBrowser && typeof window === "undefined") {
+      console.warn(`[watchlist] ${cleanUsername} Cloudflare/403, Puppeteer jeneratörüne geçiliyor...`);
+      const { fetchWatchlistWithBrowser } = await import("./puppeteer-scraper");
+      return await fetchWatchlistWithBrowser(cleanUsername);
+    }
     return items;
   } catch (err) {
     console.warn(`[watchlist] Error fetching watchlist for ${username}:`, err);
     return [];
   }
+}
+
+/**
+ * İki kullanıcının Watchlist verisini çeker. Düz HTTP engellenirse tek Chromium örneğinde
+ * iki sekmeyle (scrapeDualWatchlistsWithBrowser) paralel olarak çeker.
+ */
+export async function fetchDualUserWatchlists(
+  user1: string,
+  user2: string,
+  signal?: AbortSignal
+): Promise<{ w1: WatchlistItem[]; w2: WatchlistItem[] }> {
+  const [r1, r2] = await Promise.all([
+    user1 ? fetchWatchlistHttpOnly(user1, signal) : Promise.resolve({ items: [], needsBrowser: false }),
+    user2 ? fetchWatchlistHttpOnly(user2, signal) : Promise.resolve({ items: [], needsBrowser: false }),
+  ]);
+
+  let w1 = r1.items;
+  let w2 = r2.items;
+
+  if (typeof window === "undefined" && !signal?.aborted && (r1.needsBrowser || r2.needsBrowser)) {
+    if (r1.needsBrowser && r2.needsBrowser) {
+      console.warn(`[watchlist] Her iki profil Cloudflare'e takıldı (@${user1}, @${user2}), tek Chrome'da çift sekme açılıyor...`);
+      const { scrapeDualWatchlistsWithBrowser } = await import("./puppeteer-scraper");
+      const dual = await scrapeDualWatchlistsWithBrowser(user1, user2, signal);
+      w1 = dual.w1;
+      w2 = dual.w2;
+    } else if (r1.needsBrowser) {
+      console.warn(`[watchlist] @${user1} Cloudflare'e takıldı, Puppeteer'a geçiliyor...`);
+      const { fetchWatchlistWithBrowser } = await import("./puppeteer-scraper");
+      w1 = await fetchWatchlistWithBrowser(user1, signal);
+    } else if (r2.needsBrowser) {
+      console.warn(`[watchlist] @${user2} Cloudflare'e takıldı, Puppeteer'a geçiliyor...`);
+      const { fetchWatchlistWithBrowser } = await import("./puppeteer-scraper");
+      w2 = await fetchWatchlistWithBrowser(user2, signal);
+    }
+  }
+
+  return { w1, w2 };
 }
 
 /**
@@ -1055,7 +1204,9 @@ export async function fetchFilmRealPoster(slug: string): Promise<string | null> 
     );
     if (jsonLdMatch) {
       try {
-        const cleanJson = jsonLdMatch[1].replace(/\/\*[\s\S]*?\*\//g, "").trim();
+        const cleanJson = jsonLdMatch[1]
+          .replace(/\/\* <\!\[CDATA\[ \*\/|\/\* \]\]> \*\//g, "")
+          .trim();
         const parsed = JSON.parse(cleanJson);
         if (
           parsed &&
@@ -1139,11 +1290,22 @@ export async function buildWatchlistRecommendations(
   user1Avatar?: string,
   user2Avatar?: string,
   user1Watched?: LetterboxdItem[],
-  user2Watched?: LetterboxdItem[]
+  user2Watched?: LetterboxdItem[],
+  extraWatchedSlugs?: string[],
+  signal?: AbortSignal
 ): Promise<WatchlistItem[]> {
   // 0. İki taraftan herhangi birinin izlediği filmleri tespit etmek için Set oluştur
   const watchedSlugs = new Set<string>();
-  const watchedTitles = new Set<string>();
+  const watchedTitleYears = new Map<string, Set<number | "unknown">>();
+
+  if (Array.isArray(extraWatchedSlugs)) {
+    for (const s of extraWatchedSlugs) {
+      if (typeof s === "string") {
+        const clean = s.toLowerCase().trim();
+        if (clean) watchedSlugs.add(clean);
+      }
+    }
+  }
 
   const registerWatched = (items?: LetterboxdItem[]) => {
     if (!items) return;
@@ -1153,7 +1315,13 @@ export async function buildWatchlistRecommendations(
       }
       const rawTitle = item.filmTitle || item.title || "";
       if (rawTitle) {
-        watchedTitles.add(normalizeTitle(rawTitle));
+        const norm = normalizeTitle(rawTitle);
+        if (norm) {
+          if (!watchedTitleYears.has(norm)) {
+            watchedTitleYears.set(norm, new Set());
+          }
+          watchedTitleYears.get(norm)!.add(item.filmYear ?? "unknown");
+        }
       }
       if (item.link) {
         const m = item.link.match(/\/film\/([^\/]+)\//i);
@@ -1170,11 +1338,16 @@ export async function buildWatchlistRecommendations(
   const isWatchedByEither = (item: WatchlistItem): boolean => {
     const s = (item.slug || "").toLowerCase().trim();
     if (s && watchedSlugs.has(s)) return true;
-    const t = normalizeTitle(item.filmTitle || "");
-    if (t && watchedTitles.has(t)) return true;
     if (item.letterboxdUrl) {
       const m = item.letterboxdUrl.match(/\/film\/([^\/]+)\//i);
       if (m && m[1] && watchedSlugs.has(m[1].toLowerCase().trim())) return true;
+    }
+    const t = normalizeTitle(item.filmTitle || "");
+    if (t && watchedTitleYears.has(t)) {
+      const years = watchedTitleYears.get(t)!;
+      if (!item.filmYear || years.has("unknown") || years.has(item.filmYear)) {
+        return true;
+      }
     }
     return false;
   };
@@ -1225,7 +1398,8 @@ export async function buildWatchlistRecommendations(
         recs.push({
           ...item,
           isMutual: false,
-          fromUser: user1Name,
+          fromUser: item.fromUser || user1Name,
+          fromUserDisplayName: user1Name,
           fromUserAvatar: user1Avatar,
           targetUser: user2Name,
         });
@@ -1235,7 +1409,8 @@ export async function buildWatchlistRecommendations(
         recs.push({
           ...item,
           isMutual: false,
-          fromUser: user2Name,
+          fromUser: item.fromUser || user2Name,
+          fromUserDisplayName: user2Name,
           fromUserAvatar: user2Avatar,
           targetUser: user1Name,
         });
@@ -1261,13 +1436,14 @@ export async function buildWatchlistRecommendations(
   );
 
   // 1. Jeneratör (Puppeteer Letterboxd) - Watchlist afişleri düz fetch'te engellendiyse
-  if (needsFallback.length > 0 && typeof window === "undefined") {
+  if (needsFallback.length > 0 && typeof window === "undefined" && !signal?.aborted) {
     try {
       const { resolveFilmsWithBrowser } = await import("./puppeteer-scraper");
       const resolvedMap = await resolveFilmsWithBrowser(
         needsFallback
           .filter((i) => Boolean(i.slug))
-          .map((i) => ({ slug: i.slug!, filmYear: i.filmYear, filmTitle: i.filmTitle }))
+          .map((i) => ({ slug: i.slug!, filmYear: i.filmYear, filmTitle: i.filmTitle })),
+        signal
       );
       for (const item of needsFallback) {
         if (item.slug) {
@@ -1300,41 +1476,7 @@ export async function buildWatchlistRecommendations(
   return top6;
 }
 
-export const getLetterboxdUrl = (movie: any): string => {
-  if (!movie) return "https://letterboxd.com/";
-  if (typeof movie !== "string") {
-    if (movie.letterboxdUrl) return movie.letterboxdUrl;
-    if (movie.slug) return `https://letterboxd.com/film/${movie.slug}/`;
-  }
-
-  // Slug yoksa title'dan otomatik üret:
-  const rawTitle = typeof movie === "string" ? movie : (movie.filmTitle || movie.title || "");
-  const cleanSlug = rawTitle
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-  return `https://letterboxd.com/film/${cleanSlug}/`;
-};
-
-/**
- * Returns the Letterboxd profile URL for a director or actor
- * e.g. https://letterboxd.com/actor/brad-pitt/
- * e.g. https://letterboxd.com/director/denis-villeneuve/
- */
-export const getPersonLetterboxdUrl = (name: string, role: "director" | "actor"): string => {
-  if (!name) return "https://letterboxd.com/";
-  const cleanSlug = name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/['’]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
-  return `https://letterboxd.com/${role}/${cleanSlug}/`;
-};
+// getLetterboxdUrl & getPersonLetterboxdUrl imported and re-exported from ./letterboxd-urls
 
 /**
  * Calculates compatibility score between two users:
@@ -1444,20 +1586,17 @@ export function cacheFilmMetadata(
   details: LetterboxdFilmMetadata
 ): void {
   const cleanSlug = slug.trim().toLowerCase();
-  const cacheKey = filmYear ? `${cleanSlug}:${filmYear}` : cleanSlug;
+  const effectiveYear = filmYear ?? details.filmYear;
+  const cacheKey = effectiveYear ? `${cleanSlug}:${effectiveYear}` : cleanSlug;
   setBoundedFilmDetailsCache(cacheKey, details);
-  if (cleanSlug === cacheKey || !filmYear) {
-    setBoundedFilmDetailsCache(cleanSlug, details);
-  }
+  setBoundedFilmDetailsCache(cleanSlug, details);
   if (details.posterUrl) {
     if (canonicalPosterCache.size >= MAX_FILM_DETAILS_CACHE) {
       const oldestPoster = canonicalPosterCache.keys().next().value;
       if (oldestPoster !== undefined) canonicalPosterCache.delete(oldestPoster);
     }
     canonicalPosterCache.set(cacheKey, details.posterUrl);
-    if (cleanSlug === cacheKey || !filmYear) {
-      canonicalPosterCache.set(cleanSlug, details.posterUrl);
-    }
+    canonicalPosterCache.set(cleanSlug, details.posterUrl);
   }
 }
 
@@ -1471,20 +1610,26 @@ export function parseFilmMetadataFromHtml(
 ): { rejectedByYear: boolean; details: LetterboxdFilmMetadata | null } {
   if (!html) return { rejectedByYear: false, details: null };
 
+  const $ = cheerio.load(html);
+
   // Sayfadaki yapım yılını tespit et (isim benzerliği doğrulaması için)
   let pageYear: number | undefined = undefined;
-  const ogTitleMatch = html.match(/<meta\s+property=["']og:title["']\s+content=["']([^"']+)["']/i);
-  const twitterTitleMatch = html.match(/<meta\s+name=["']twitter:title["']\s+content=["']([^"']+)["']/i);
-  const titleTagMatch = html.match(/<title>([^<]+)<\/title>/i);
-  const fullTitle = ogTitleMatch?.[1] || twitterTitleMatch?.[1] || titleTagMatch?.[1] || "";
+  const fullTitle =
+    $('meta[property="og:title"]').attr("content") ||
+    $('meta[name="twitter:title"]').attr("content") ||
+    $("title").first().text() ||
+    "";
   const titleYearMatch = fullTitle.match(/\((\d{4})\)/);
   if (titleYearMatch) {
     pageYear = parseInt(titleYearMatch[1], 10);
   } else {
+    const yearHref = $('a[href^="/films/year/"]').first().attr("href") || "";
+    const dataReleaseYear = $("[data-release-year]").first().attr("data-release-year") || "";
+    const releaseYearText = $(".releaseyear").first().text() || "";
     const releaseYearMatch =
-      html.match(/href=["']\/films\/year\/(\d{4})\/["']/i) ||
-      html.match(/data-release-year=["'](\d{4})["']/i) ||
-      html.match(/class=["']releaseyear["'][^>]*>[\s\S]*?(\d{4})/i);
+      yearHref.match(/\/films\/year\/(\d{4})\//i) ||
+      dataReleaseYear.match(/^(\d{4})$/) ||
+      releaseYearText.match(/(\d{4})/);
     if (releaseYearMatch) {
       pageYear = parseInt(releaseYearMatch[1], 10);
     }
@@ -1499,7 +1644,7 @@ export function parseFilmMetadataFromHtml(
 
   let posterUrl: string | undefined = undefined;
   let director: string | undefined = undefined;
-  let cast: string[] = [];
+  const cast: string[] = [];
   const directorUrls: Record<string, string> = {};
   const castUrls: Record<string, string> = {};
 
@@ -1513,12 +1658,15 @@ export function parseFilmMetadataFromHtml(
   };
 
   // 1. JSON-LD içinden resmi afiş, yönetmen ve oyuncu kadrosunu (gerçek sameAs URL'leriyle) al
-  const jsonLdMatch = html.match(/<script type=["']application\/ld\+json["']>([\s\S]*?)<\/script>/i);
-  if (jsonLdMatch && jsonLdMatch[1]) {
+  const $jsonLdScripts = $('script[type="application/ld+json"]');
+  for (let i = 0; i < $jsonLdScripts.length; i++) {
     try {
-      const clean = jsonLdMatch[1].replace(/\/\* <\!\[CDATA\[ \*\/|\/\* \]\]> \*\//g, "").trim();
+      const rawJson = $jsonLdScripts.eq(i).html() || "";
+      const clean = rawJson.replace(/\/\* <\!\[CDATA\[ \*\/|\/\* \]\]> \*\//g, "").trim();
+      if (!clean) continue;
       const data = JSON.parse(clean);
       if (
+        !posterUrl &&
         data &&
         typeof data.image === "string" &&
         data.image.startsWith("http") &&
@@ -1527,7 +1675,7 @@ export function parseFilmMetadataFromHtml(
       ) {
         posterUrl = data.image;
       }
-      if (data && data.director) {
+      if (!director && data && data.director) {
         const dirArr = Array.isArray(data.director) ? data.director : [data.director];
         const dirNames: string[] = [];
         for (const d of dirArr) {
@@ -1544,7 +1692,7 @@ export function parseFilmMetadataFromHtml(
           director = dirNames.join(" & ");
         }
       }
-      if (data && data.actor && Array.isArray(data.actor)) {
+      if (cast.length === 0 && data && data.actor && Array.isArray(data.actor)) {
         for (const a of data.actor) {
           const aName = typeof a === "string" ? a.trim() : a?.name?.trim();
           if (aName) {
@@ -1563,16 +1711,16 @@ export function parseFilmMetadataFromHtml(
 
   // 2. HTML Meta Fallback (Letterboxd <meta name="twitter:data1" content="Director Name">)
   if (!director) {
-    const twitterDir = html.match(/<meta\s+name=["']twitter:data1["']\s+content=["']([^"']+)["']/i);
-    if (twitterDir && twitterDir[1] && !twitterDir[1].includes("http")) {
-      director = decodeHtmlEntities(twitterDir[1].trim());
+    const twitterDir = $('meta[name="twitter:data1"]').attr("content")?.trim();
+    if (twitterDir && !twitterDir.includes("http")) {
+      director = decodeHtmlEntities(twitterDir);
     }
   }
 
   // 3. HTML /director/ ve /actor/ linklerinden gerçek URL'leri tamamla
-  for (const dirMatch of Array.from(html.matchAll(/href=["'](\/director\/[^"']+\/)["'][^>]*>([^<]+)<\/a>/gi))) {
-    const href = dirMatch[1];
-    const name = decodeHtmlEntities(dirMatch[2].trim());
+  $('a[href^="/director/"]').each((_, el) => {
+    const href = $(el).attr("href") || "";
+    const name = decodeHtmlEntities($(el).text().trim());
     if (name && name !== "…" && !name.includes("More")) {
       if (!director) director = name;
       if (!directorUrls[name]) {
@@ -1580,28 +1728,27 @@ export function parseFilmMetadataFromHtml(
         if (url) directorUrls[name] = url;
       }
     }
-  }
+  });
 
-  for (const actMatch of Array.from(html.matchAll(/href=["'](\/actor\/[^"']+\/)["'][^>]*>([^<]+)<\/a>/gi))) {
-    const href = actMatch[1];
-    const name = decodeHtmlEntities(actMatch[2].trim());
+  $('a[href^="/actor/"]').each((_, el) => {
+    const href = $(el).attr("href") || "";
+    const name = decodeHtmlEntities($(el).text().trim());
     if (name && name !== "…" && !name.includes("More") && !castUrls[name]) {
       const url = normalizePersonUrl(href);
       if (url) castUrls[name] = url;
     }
-  }
+  });
 
   // 4. OpenGraph og:image kontrolü (16:9 yatay backdrop görseli olmamasını sağla)
   if (!posterUrl) {
-    const ogMatch = html.match(/<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']/i);
+    const ogImg = $('meta[property="og:image"]').attr("content");
     if (
-      ogMatch &&
-      ogMatch[1] &&
-      ogMatch[1].includes("a.ltrbxd.com") &&
-      !ogMatch[1].includes("empty-poster") &&
-      !ogMatch[1].includes("-1200-1200-675-675-")
+      ogImg &&
+      ogImg.includes("a.ltrbxd.com") &&
+      !ogImg.includes("empty-poster") &&
+      !ogImg.includes("-1200-1200-675-675-")
     ) {
-      posterUrl = ogMatch[1];
+      posterUrl = ogImg;
     }
   }
 
@@ -1636,9 +1783,8 @@ async function resolveLetterboxdDetailsWithStatus(
   const cleanSlug = slug.trim().toLowerCase();
 
   let targetYear = filmYear;
-  const slugYearMatch = cleanSlug.match(/-(\d{4})$/);
-  if (!targetYear && slugYearMatch) {
-    targetYear = parseInt(slugYearMatch[1], 10);
+  if (!targetYear) {
+    targetYear = extractYearFromSlug(cleanSlug);
   }
 
   const cacheKey = targetYear ? `${cleanSlug}:${targetYear}` : cleanSlug;
@@ -1651,9 +1797,11 @@ async function resolveLetterboxdDetailsWithStatus(
   if (targetYear && !cleanSlug.endsWith(`-${targetYear}`)) {
     urlsToTry.push(`https://letterboxd.com/film/${cleanSlug}-${targetYear}/`);
   }
-  const slugNoYear = cleanSlug.replace(/-\d{4}$/, "");
-  if (slugNoYear !== cleanSlug) {
-    urlsToTry.push(`https://letterboxd.com/film/${slugNoYear}/`);
+  if (extractYearFromSlug(cleanSlug) !== undefined) {
+    const slugNoYear = cleanSlug.replace(/-\d{4}$/, "");
+    if (slugNoYear !== cleanSlug) {
+      urlsToTry.push(`https://letterboxd.com/film/${slugNoYear}/`);
+    }
   }
 
   let sawBlockOrError = false;
@@ -1736,12 +1884,14 @@ export async function resolveCanonicalLetterboxdPoster(slug: string): Promise<st
  * Eksik afişleri veya veritabanında yer almayan filmlerin yönetmen ve oyuncu kadrosunu
  * dinamik olarak Letterboxd resmi JSON-LD kaynağından günceller.
  */
-export async function ensureAuthenticPosters(movies: MatchedMovie[]): Promise<void> {
+export async function ensureAuthenticPosters(
+  movies: MatchedMovie[],
+  signal?: AbortSignal
+): Promise<void> {
   // 1. Önce yerel veritabanında bilinen filmlerin ekip bilgilerini filme doğrudan aktar
   for (const movie of movies) {
     if (!movie.filmYear && movie.slug) {
-      const sm = movie.slug.match(/-(\d{4})$/);
-      if (sm) movie.filmYear = parseInt(sm[1], 10);
+      movie.filmYear = extractYearFromSlug(movie.slug, movie.filmTitle);
     }
     const local = getMovieCredits(movie);
     if (local.cast && local.cast.length > 0 && (!movie.cast || movie.cast.length === 0)) {
@@ -1789,30 +1939,74 @@ export async function ensureAuthenticPosters(movies: MatchedMovie[]): Promise<vo
     }
   };
 
-  // ANA HAT (Şebeke): Hızlı Node fetch (/film/<slug>/ JSON-LD)
+  // 2.5 KALICI ÖNBELLEK (Firestore `film_cache`): Daha önce çözülmüş filmleri anında yükle
+  let remainingToResolve = needsResolution;
+  if (needsResolution.length > 0 && typeof window === "undefined" && !signal?.aborted) {
+    const fsHits = await getFilmsMetadataFromFirestore(
+      needsResolution
+        .filter((m) => Boolean(m.slug))
+        .map((m) => ({ slug: m.slug!, filmYear: m.filmYear }))
+    );
+
+    if (fsHits.size > 0) {
+      for (const movie of needsResolution) {
+        if (!movie.slug) continue;
+        const hit = fsHits.get(movie.slug.trim().toLowerCase());
+        if (hit) {
+          applyDetails(movie, hit);
+          cacheFilmMetadata(movie.slug, movie.filmYear, hit);
+        }
+      }
+      remainingToResolve = needsResolution.filter((m) => {
+        const hasCorrupt = isCorruptPoster(m.posterUrl);
+        const needsCredits = !m.cast || m.cast.length === 0 || !m.director;
+        return hasCorrupt || needsCredits;
+      });
+    }
+  }
+
+  // ANA HAT (Şebeke): Hızlı Node fetch (/film/<slug>/ JSON-LD) + Erken Cloudflare Devre Kesici
   const tier1Candidates: MatchedMovie[] = [];
 
-  if (needsResolution.length > 0) {
+  if (remainingToResolve.length > 0) {
     const batchSize = 16;
-    for (let i = 0; i < needsResolution.length; i += batchSize) {
-      const batch = needsResolution.slice(i, i + batchSize);
+    for (let i = 0; i < remainingToResolve.length; i += batchSize) {
+      if (signal?.aborted) return;
+      const batch = remainingToResolve.slice(i, i + batchSize);
+      let blockedInBatch = 0;
+
       await Promise.all(
         batch.map(async (movie) => {
-          if (!movie.slug) return;
+          if (!movie.slug || signal?.aborted) return;
           const { details, blocked } = await resolveLetterboxdDetailsWithStatus(
             movie.slug,
             movie.filmYear
           );
           if (details) {
             applyDetails(movie, details);
+            void saveFilmMetadataToFirestore(movie.slug, movie.filmYear, details);
+          }
+          if (blocked) {
+            blockedInBatch++;
           }
           if (blocked || isCorruptPoster(movie.posterUrl)) {
             tier1Candidates.push(movie);
           }
         })
       );
+
+      // Cloudflare düz fetch'i blokluyorsa kalan yüzlerce film için boşa fetch beklemeyip doğrudan Puppeteer'a geç
+      if (blockedInBatch >= 8 && i + batchSize < remainingToResolve.length) {
+        console.warn(
+          `[ensureAuthenticPosters] Cloudflare blokajı tespit edildi (${blockedInBatch}/${batch.length}); kalan ${remainingToResolve.length - (i + batchSize)} film doğrudan Puppeteer'a aktarılıyor.`
+        );
+        tier1Candidates.push(...remainingToResolve.slice(i + batchSize));
+        break;
+      }
     }
   }
+
+  if (signal?.aborted) return;
 
   // 1. JENERATÖR (Letterboxd İçi Yedek): Düz fetch 403/429 yediyse veya afiş gelmediyse
   // Cloudflare'i geçmiş Puppeteer oturumu içinden gerçek Letterboxd afiş/detaylarını al
@@ -1825,7 +2019,8 @@ export async function ensureAuthenticPosters(movies: MatchedMovie[]): Promise<vo
       const browserResolved = await resolveFilmsWithBrowser(
         tier1Candidates
           .filter((m) => Boolean(m.slug))
-          .map((m) => ({ slug: m.slug!, filmYear: m.filmYear, filmTitle: m.filmTitle }))
+          .map((m) => ({ slug: m.slug!, filmYear: m.filmYear, filmTitle: m.filmTitle })),
+        signal
       );
 
       for (const movie of tier1Candidates) {
@@ -1834,6 +2029,7 @@ export async function ensureAuthenticPosters(movies: MatchedMovie[]): Promise<vo
         if (details) {
           applyDetails(movie, details);
           cacheFilmMetadata(movie.slug, movie.filmYear, details);
+          void saveFilmMetadataToFirestore(movie.slug, movie.filmYear, details);
         }
       }
     } catch (err) {
@@ -1911,46 +2107,54 @@ export async function compareUserProfiles(
   let profile1: UserProfile;
   let profile2: UserProfile;
 
-  // [b1] 2. Bireysel Profil Önbelleği (User Cache) Kontrolü (15 dk)
-  let cachedUser1 = b1GetUserCache(cleanUser1);
-  let cachedUser2 = b1GetUserCache(cleanUser2);
+  // [b1] 2. Bireysel Profil Önbelleği + Devam Eden İstek (inFlightUserPromises) Kontrolü
+  const cachedUser1 = b1GetUserCache(cleanUser1);
+  const cachedUser2 = b1GetUserCache(cleanUser2);
+  const inFlightUser1 = cachedUser1 ? null : b1GetInFlightUser(cleanUser1);
+  const inFlightUser2 = cachedUser2 ? null : b1GetInFlightUser(cleanUser2);
+
+  const cachedToUserProfile = (username: string, cached: B1CachedUserData): UserProfile => ({
+    username,
+    displayName: cached.profileDetails?.displayName || username,
+    avatarUrl: cached.profileDetails?.avatarUrl || LETTERBOXD_DEFAULT_AVATAR,
+    ratingsCount: cached.films.length,
+    items: cached.films,
+  });
+
+  const resolveOrReuseUser = async (
+    rawName: string,
+    cleanName: string,
+    cached: B1CachedUserData | null,
+    inFlight: Promise<B1CachedUserData> | null
+  ): Promise<UserProfile> => {
+    if (cached) return cachedToUserProfile(cleanName, cached);
+    if (inFlight) {
+      try {
+        console.log(`[b1-cache] DEDUPLICATION: @${cleanName} için devam eden tarama bekleniyor.`);
+        const shared = await inFlight;
+        return cachedToUserProfile(cleanName, shared);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        console.warn(`[b1-cache] Paylaşılan @${cleanName} isteği başarısız oldu, tekil taramaya düşülüyor.`);
+      }
+    }
+    return fetchLetterboxdProfile(rawName, maxPages, signal);
+  };
 
   if (cachedUser1 && cachedUser2) {
     console.log(`[b1-cache] HER İKİ KULLANICI ÖNBELLEKTE: @${cleanUser1} ve @${cleanUser2} için Chromium açılmadan bellekten analiz yapılıyor.`);
-    profile1 = {
-      username: cleanUser1,
-      displayName: cachedUser1.profileDetails?.displayName || cleanUser1,
-      avatarUrl: cachedUser1.profileDetails?.avatarUrl || LETTERBOXD_DEFAULT_AVATAR,
-      ratingsCount: cachedUser1.films.length,
-      items: cachedUser1.films,
-    };
-    profile2 = {
-      username: cleanUser2,
-      displayName: cachedUser2.profileDetails?.displayName || cleanUser2,
-      avatarUrl: cachedUser2.profileDetails?.avatarUrl || LETTERBOXD_DEFAULT_AVATAR,
-      ratingsCount: cachedUser2.films.length,
-      items: cachedUser2.films,
-    };
-  } else if (cachedUser1) {
-    console.log(`[b1-cache] KISMİ ÖNBELLEK: @${cleanUser1} önbellekten alındı, yalnızca @${cleanUser2} çekiliyor.`);
-    profile1 = {
-      username: cleanUser1,
-      displayName: cachedUser1.profileDetails?.displayName || cleanUser1,
-      avatarUrl: cachedUser1.profileDetails?.avatarUrl || LETTERBOXD_DEFAULT_AVATAR,
-      ratingsCount: cachedUser1.films.length,
-      items: cachedUser1.films,
-    };
-    profile2 = await fetchLetterboxdProfile(user2Name, maxPages, signal);
-  } else if (cachedUser2) {
-    console.log(`[b1-cache] KISMİ ÖNBELLEK: @${cleanUser2} önbellekten alındı, yalnızca @${cleanUser1} çekiliyor.`);
-    profile2 = {
-      username: cleanUser2,
-      displayName: cachedUser2.profileDetails?.displayName || cleanUser2,
-      avatarUrl: cachedUser2.profileDetails?.avatarUrl || LETTERBOXD_DEFAULT_AVATAR,
-      ratingsCount: cachedUser2.films.length,
-      items: cachedUser2.films,
-    };
-    profile1 = await fetchLetterboxdProfile(user1Name, maxPages, signal);
+    profile1 = cachedToUserProfile(cleanUser1, cachedUser1);
+    profile2 = cachedToUserProfile(cleanUser2, cachedUser2);
+  } else if (cachedUser1 || inFlightUser1 || cachedUser2 || inFlightUser2) {
+    console.log(
+      `[b1-cache] KISMİ ÖNBELLEK / PAYLAŞIM: @${cleanUser1} (${cachedUser1 ? "cache" : inFlightUser1 ? "in-flight" : "fetch"}) ve @${cleanUser2} (${cachedUser2 ? "cache" : inFlightUser2 ? "in-flight" : "fetch"}) çözümleniyor.`
+    );
+    const [p1, p2] = await Promise.all([
+      resolveOrReuseUser(user1Name, cleanUser1, cachedUser1, inFlightUser1),
+      resolveOrReuseUser(user2Name, cleanUser2, cachedUser2, inFlightUser2),
+    ]);
+    profile1 = p1;
+    profile2 = p2;
   } else if (ENABLE_PURE_HTTP_U1) {
     // [u1] Vercel-Ready Saf HTTP Modu:
     // Chromium/Puppeteer başlatmadan iki kullanıcıyı doğrudan paralel HTTP fetch ile 1-2 saniyede çeker.
@@ -1963,77 +2167,93 @@ export async function compareUserProfiles(
     profile2 = p2;
   } else if (typeof window === "undefined") {
     try {
-      // 1. TEK TARAYICI ÖRNEĞİ, ÇİFT SEKME (DUAL TABS / PROMISE.ALL)
-      const { scrapeDualUsersWithBrowser } = await import("./puppeteer-scraper");
+      // 1. TEK TARAYICI ÖRNEĞİ, ÇİFT SEKME (DUAL TABS) + EŞZAMANLI İSTEK TEKİLLEŞTİRME
+      const dualPromise = (async (): Promise<{ user1: B1CachedUserData; user2: B1CachedUserData }> => {
+        const { scrapeDualUsersWithBrowser } = await import("./puppeteer-scraper");
 
-      const [avatar1Promise, avatar2Promise, dualScraped] = await Promise.all([
-        fetchLetterboxdAvatar(cleanUser1).catch(() => null),
-        fetchLetterboxdAvatar(cleanUser2).catch(() => null),
-        scrapeDualUsersWithBrowser(cleanUser1, cleanUser2, maxPages, signal),
-      ]);
+        const [avatar1Promise, avatar2Promise, dualScraped] = await Promise.all([
+          fetchLetterboxdAvatar(cleanUser1).catch(() => null),
+          fetchLetterboxdAvatar(cleanUser2).catch(() => null),
+          scrapeDualUsersWithBrowser(cleanUser1, cleanUser2, maxPages, signal),
+        ]);
 
-      const { user1Data, user2Data } = dualScraped;
+        const { user1Data, user2Data } = dualScraped;
 
-      // 0 film durumunda profil varlığı denetimi
-      if (user1Data.films.length === 0) {
-        const validation = await validateLetterboxdUsername(cleanUser1);
-        if (!validation.valid) {
-          throw new Error(`@${cleanUser1} için geçerli bir Letterboxd profili bulunamadı.`);
+        // 0 film durumunda profil varlığı denetimi
+        if (user1Data.films.length === 0) {
+          const validation = await validateLetterboxdUsername(cleanUser1);
+          if (!validation.valid) {
+            throw new Error(`@${cleanUser1} için geçerli bir Letterboxd profili bulunamadı.`);
+          }
         }
-      }
-      if (user2Data.films.length === 0) {
-        const validation = await validateLetterboxdUsername(cleanUser2);
-        if (!validation.valid) {
-          throw new Error(`@${cleanUser2} için geçerli bir Letterboxd profili bulunamadı.`);
+        if (user2Data.films.length === 0) {
+          const validation = await validateLetterboxdUsername(cleanUser2);
+          if (!validation.valid) {
+            throw new Error(`@${cleanUser2} için geçerli bir Letterboxd profili bulunamadı.`);
+          }
         }
-      }
 
-      const isValidAvatar = (url?: string | null) =>
-        Boolean(
-          url &&
-          !url.includes("ui-avatars.com") &&
-          !url.includes("default-share") &&
-          !url.includes("avatar-0-80") &&
-          !url.includes("letterboxd-logo")
-        );
+        const isValidAvatar = (url?: string | null) =>
+          Boolean(
+            url &&
+              !url.includes("ui-avatars.com") &&
+              !url.includes("default-share") &&
+              !url.includes("avatar-0-80") &&
+              !url.includes("letterboxd-logo")
+          );
 
-      profile1 = {
-        username: cleanUser1,
-        displayName: user1Data.profileDetails?.displayName || cleanUser1,
-        avatarUrl:
-          (isValidAvatar(user1Data.profileDetails?.avatarUrl) ? user1Data.profileDetails.avatarUrl : null) ||
-          (isValidAvatar(avatar1Promise) ? avatar1Promise : null) ||
-          LETTERBOXD_DEFAULT_AVATAR,
-        ratingsCount: user1Data.films.length,
-        items: user1Data.films,
-      };
+        const p1Details = {
+          displayName: user1Data.profileDetails?.displayName || cleanUser1,
+          avatarUrl:
+            (isValidAvatar(user1Data.profileDetails?.avatarUrl) ? user1Data.profileDetails.avatarUrl : null) ||
+            (isValidAvatar(avatar1Promise) ? avatar1Promise : null) ||
+            LETTERBOXD_DEFAULT_AVATAR,
+        };
+        const p2Details = {
+          displayName: user2Data.profileDetails?.displayName || cleanUser2,
+          avatarUrl:
+            (isValidAvatar(user2Data.profileDetails?.avatarUrl) ? user2Data.profileDetails.avatarUrl : null) ||
+            (isValidAvatar(avatar2Promise) ? avatar2Promise : null) ||
+            LETTERBOXD_DEFAULT_AVATAR,
+        };
 
-      profile2 = {
-        username: cleanUser2,
-        displayName: user2Data.profileDetails?.displayName || cleanUser2,
-        avatarUrl:
-          (isValidAvatar(user2Data.profileDetails?.avatarUrl) ? user2Data.profileDetails.avatarUrl : null) ||
-          (isValidAvatar(avatar2Promise) ? avatar2Promise : null) ||
-          LETTERBOXD_DEFAULT_AVATAR,
-        ratingsCount: user2Data.films.length,
-        items: user2Data.films,
-      };
+        b1SetUserCache(cleanUser1, {
+          films: user1Data.films,
+          profileDetails: p1Details,
+        });
+        b1SetUserCache(cleanUser2, {
+          films: user2Data.films,
+          profileDetails: p2Details,
+        });
 
-      // [b1] Kazınan verileri kullanıcı önbelleğine kaydet
-      b1SetUserCache(cleanUser1, {
-        films: user1Data.films,
-        profileDetails: {
-          displayName: profile1.displayName,
-          avatarUrl: profile1.avatarUrl,
-        },
-      });
-      b1SetUserCache(cleanUser2, {
-        films: user2Data.films,
-        profileDetails: {
-          displayName: profile2.displayName,
-          avatarUrl: profile2.avatarUrl,
-        },
-      });
+        const now = Date.now();
+        return {
+          user1: {
+            films: user1Data.films,
+            profileDetails: p1Details,
+            cachedAt: now,
+          },
+          user2: {
+            films: user2Data.films,
+            profileDetails: p2Details,
+            cachedAt: now,
+          },
+        };
+      })();
+
+      // İkili tarama bitene kadar her iki kullanıcıyı da inFlightUserPromises'a kaydet
+      b1TrackInFlightUser(
+        cleanUser1,
+        dualPromise.then((res) => res.user1)
+      );
+      b1TrackInFlightUser(
+        cleanUser2,
+        dualPromise.then((res) => res.user2)
+      );
+
+      const { user1: resolvedUser1, user2: resolvedUser2 } = await dualPromise;
+      profile1 = cachedToUserProfile(cleanUser1, resolvedUser1);
+      profile2 = cachedToUserProfile(cleanUser2, resolvedUser2);
     } catch (dualErr: any) {
       if (
         dualErr.message &&
@@ -2149,8 +2369,7 @@ export async function compareUserProfiles(
 
       let filmYear = item1.filmYear || item2.filmYear;
       if (!filmYear && filmSlug) {
-        const ym = filmSlug.match(/-(\d{4})$/);
-        if (ym) filmYear = parseInt(ym[1], 10);
+        filmYear = extractYearFromSlug(filmSlug, item1.filmTitle);
       }
 
       sharedMovies.push({
@@ -2192,7 +2411,7 @@ export async function compareUserProfiles(
   });
 
   // 3. AFİŞ DOĞRULAMA VE EN GÜNCEL KANONİK AFİŞLERİ GARANTİLEME
-  await ensureAuthenticPosters(sharedMovies);
+  await ensureAuthenticPosters(sharedMovies, signal);
 
   // Calculate compatibility score with weighted model: 40% Catalog Overlap + 60% Rating Affinity
   const filmA = profile1.items.length;
@@ -2217,7 +2436,7 @@ export async function compareUserProfiles(
     // Extract top rated unshared movies from profile1 and profile2 for recommendations
     const user1Only = profile1.items
       .filter((i) => !user2Map.has(i.slug ? i.slug.toLowerCase().trim() : ""))
-      .sort((a, b) => (b.memberRating ?? 3) - (a.memberRating ?? 3))
+      .sort((a, b) => (b.memberRating ?? 0) - (a.memberRating ?? 0))
       .slice(0, 8);
 
     const user1Slugs = new Set(
@@ -2226,7 +2445,7 @@ export async function compareUserProfiles(
 
     const user2Only = profile2.items
       .filter((i) => !user1Slugs.has(i.slug ? i.slug.toLowerCase().trim() : ""))
-      .sort((a, b) => (b.memberRating ?? 3) - (a.memberRating ?? 3))
+      .sort((a, b) => (b.memberRating ?? 0) - (a.memberRating ?? 0))
       .slice(0, 8);
 
     const recommendations: MatchedMovie[] = [];
@@ -2244,7 +2463,7 @@ export async function compareUserProfiles(
         user1Rating: item1.memberRating ?? null,
         user2Rating: null,
         ratingDiff: 0,
-        averageRating: item1.memberRating ?? 4.0,
+        averageRating: item1.memberRating ?? 0,
         posterUrl,
         slug: filmSlug,
         letterboxdUrl: item1.link || `https://letterboxd.com/film/${filmSlug}/`,
@@ -2262,7 +2481,7 @@ export async function compareUserProfiles(
         user1Rating: null,
         user2Rating: item2.memberRating ?? null,
         ratingDiff: 0,
-        averageRating: item2.memberRating ?? 4.0,
+        averageRating: item2.memberRating ?? 0,
         posterUrl,
         slug: filmSlug,
         letterboxdUrl: item2.link || `https://letterboxd.com/film/${filmSlug}/`,
@@ -2270,7 +2489,7 @@ export async function compareUserProfiles(
       });
     });
 
-    await ensureAuthenticPosters(recommendations);
+    await ensureAuthenticPosters(recommendations, signal);
     finalSharedMovies = recommendations;
     posters = recommendations.map((m) => m.posterUrl).filter(Boolean);
   }

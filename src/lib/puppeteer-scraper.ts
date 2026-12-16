@@ -13,6 +13,7 @@ import {
   parseTotalFilmsCount,
   LETTERBOXD_DEFAULT_POSTER,
 } from "./letterboxd";
+import { extractYearFromSlug } from "./username-utils";
 
 interface ScrapedFilm {
   slug: string;
@@ -127,7 +128,13 @@ async function extractFilmsFromDom(page: any): Promise<ScrapedFilm[]> {
           } else {
             const slugYearMatch = slug.match(/-(\d{4})$/);
             if (slugYearMatch) {
-              year = parseInt(slugYearMatch[1], 10);
+              const parsedSlugYear = parseInt(slugYearMatch[1], 10);
+              const maxYear = new Date().getFullYear() + 2;
+              const cleanName = name.replace(/\s*\(\d{4}\)\s*$/, "").trim();
+              const titleEndsWithSameDigits = new RegExp(`(?:^|\\s|[^0-9])${parsedSlugYear}$`).test(cleanName);
+              if (parsedSlugYear >= 1888 && parsedSlugYear <= maxYear && !titleEndsWithSameDigits) {
+                year = parsedSlugYear;
+              }
             }
           }
         }
@@ -166,19 +173,22 @@ async function extractFilmsFromDom(page: any): Promise<ScrapedFilm[]> {
         // ensureAuthenticPosters Letterboxd'nin resmi afişini eksiksiz çeksin.
         const finalPoster = posterUrl || defaultPoster;
 
-        const ratingEl = el.querySelector('.rating, [class*="rated-"], .poster-viewingdata');
+        const ratingEl = el.querySelector('.poster-viewingdata .rating, .rating, .poster-viewingdata [class*="rated-"]');
         let rating = 0;
         if (ratingEl) {
           const match =
-            ratingEl.className.match(/rated-(\d+)/) ||
-            ratingEl.querySelector('[class*="rated-"]')?.className.match(/rated-(\d+)/);
+            ratingEl.className.match(/\brated-(\d+)\b/) ||
+            ratingEl.querySelector('[class*="rated-"]')?.className.match(/\brated-(\d+)\b/);
           if (match) {
-            rating = parseInt(match[1], 10) / 2;
+            const val = parseInt(match[1], 10);
+            if (val >= 1 && val <= 10) {
+              rating = val / 2;
+            }
           } else {
             const starText = ratingEl.textContent || "";
             const fullStars = (starText.match(/★/g) || []).length;
             const halfStar = /½/.test(starText) ? 0.5 : 0;
-            if (fullStars > 0 || halfStar > 0) {
+            if ((fullStars > 0 || halfStar > 0) && fullStars + halfStar <= 5) {
               rating = fullStars + halfStar;
             }
           }
@@ -274,10 +284,7 @@ export async function scrapeUserProfileAndFilms(
         filmTitle = filmTitle.replace(/\s*\(\d{4}\)$/, "").trim();
       }
       if (!filmYear && f.slug) {
-        const sm = f.slug.match(/-(\d{4})$/);
-        if (sm) {
-          filmYear = parseInt(sm[1], 10);
-        }
+        filmYear = extractYearFromSlug(f.slug, filmTitle);
       }
 
       addItem({
@@ -320,6 +327,9 @@ export async function scrapeUserProfileAndFilms(
     await page.waitForSelector(".poster-list, ul.poster-list, li.griditem, body", { timeout: 5000 }).catch(() => {});
 
     const html1 = await page.content();
+    if (isCloudflareChallengeHtml(html1)) {
+      throw new Error("Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin.");
+    }
     checkProfileErrors(html1, cleanUsername);
 
     profileDetails = parseProfileDetailsFromHtml(html1, cleanUsername);
@@ -616,7 +626,7 @@ export async function resolveFilmsWithBrowser(
           timeout: 15000,
         });
 
-        const BATCH_SIZE = 10;
+        const BATCH_SIZE = 24;
         for (let i = 0; i < movies.length; i += BATCH_SIZE) {
           if (signal?.aborted) break;
           const batch = movies.slice(i, i + BATCH_SIZE);
@@ -702,6 +712,54 @@ export async function resolveFilmsWithBrowser(
   );
 }
 
+async function scrapeWatchlistPage(
+  browser: any,
+  cleanUsername: string,
+  signal?: AbortSignal
+): Promise<WatchlistItem[]> {
+  if (!cleanUsername || signal?.aborted) return [];
+  const page = await browser.newPage();
+
+  try {
+    await configureFastPage(page);
+    await page.goto(`https://letterboxd.com/${cleanUsername}/watchlist/`, {
+      waitUntil: "domcontentloaded",
+      timeout: 15000,
+    });
+    const html1 = await page.content();
+    if (isCloudflareChallengeHtml(html1)) {
+      return [];
+    }
+    const seenSlugs = new Set<string>();
+    const items = parseWatchlistHtml(html1, cleanUsername, seenSlugs);
+
+    for (let p = 2; p <= 3; p++) {
+      if (signal?.aborted) break;
+      if (html1.includes(`/watchlist/page/${p}/`) || (p === 2 && html1.includes("paginate-next"))) {
+        const pageHtml: string = await page
+          .evaluate(async (user: string, pageNum: number) => {
+            const r = await fetch(`/${user}/watchlist/page/${pageNum}/`, { credentials: "same-origin" });
+            return r.ok ? await r.text() : "";
+          }, cleanUsername, p)
+          .catch(() => "");
+        if (pageHtml && !isCloudflareChallengeHtml(pageHtml)) {
+          items.push(...parseWatchlistHtml(pageHtml, cleanUsername, seenSlugs));
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+
+    return items;
+  } catch {
+    return [];
+  } finally {
+    await page.close().catch(() => {});
+  }
+}
+
 /**
  * Watchlist düz fetch'te Cloudflare 403/429 yerse Stealth tarayıcı oturumu üzerinden çeker.
  */
@@ -714,41 +772,43 @@ export async function fetchWatchlistWithBrowser(
     async () => {
       if (signal?.aborted) return [];
       const browser = await launchStealthBrowser();
-      const page = await browser.newPage();
-
       try {
-        await configureFastPage(page);
-        await page.goto(`https://letterboxd.com/${cleanUsername}/watchlist/`, {
-          waitUntil: "domcontentloaded",
-          timeout: 15000,
-        });
-        const html1 = await page.content();
-        const seenSlugs = new Set<string>();
-        const items = parseWatchlistHtml(html1, cleanUsername, seenSlugs);
-
-        for (let p = 2; p <= 3; p++) {
-          if (html1.includes(`/watchlist/page/${p}/`) || (p === 2 && html1.includes("paginate-next"))) {
-            const pageHtml: string = await page
-              .evaluate(async (user: string, pageNum: number) => {
-                const r = await fetch(`/${user}/watchlist/page/${pageNum}/`, { credentials: "same-origin" });
-                return r.ok ? await r.text() : "";
-              }, cleanUsername, p)
-              .catch(() => "");
-            if (pageHtml && !isCloudflareChallengeHtml(pageHtml)) {
-              items.push(...parseWatchlistHtml(pageHtml, cleanUsername, seenSlugs));
-            } else {
-              break;
-            }
-          } else {
-            break;
-          }
-        }
-
-        return items;
-      } catch {
-        return [];
+        return await scrapeWatchlistPage(browser, cleanUsername, signal);
       } finally {
-        await page.close().catch(() => {});
+        await browser.close().catch(() => {});
+      }
+    },
+    { signal, timeoutMs: 120000 }
+  );
+}
+
+/**
+ * İki kullanıcının Watchlist sayfasını tek Chromium örneğinde, iki ayrı sekmede paralel çeker.
+ */
+export async function scrapeDualWatchlistsWithBrowser(
+  user1: string,
+  user2: string,
+  signal?: AbortSignal
+): Promise<{ w1: WatchlistItem[]; w2: WatchlistItem[] }> {
+  const [cleanUser1, cleanUser2] = await Promise.all([
+    user1 ? resolveUsernameAsync(user1) : Promise.resolve(""),
+    user2 ? resolveUsernameAsync(user2) : Promise.resolve(""),
+  ]);
+
+  return b1WithBrowserLock(
+    async () => {
+      if (signal?.aborted) return { w1: [], w2: [] };
+      const browser = await launchStealthBrowser();
+      try {
+        const [r1, r2] = await Promise.allSettled([
+          cleanUser1 ? scrapeWatchlistPage(browser, cleanUser1, signal) : Promise.resolve([]),
+          cleanUser2 ? scrapeWatchlistPage(browser, cleanUser2, signal) : Promise.resolve([]),
+        ]);
+        return {
+          w1: r1.status === "fulfilled" ? r1.value : [],
+          w2: r2.status === "fulfilled" ? r2.value : [],
+        };
+      } finally {
         await browser.close().catch(() => {});
       }
     },

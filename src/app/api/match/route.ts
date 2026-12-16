@@ -13,10 +13,24 @@ export { handleCorsPreflight as OPTIONS };
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { username1, username2 } = body;
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return withCors(
+        NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 }),
+        req
+      );
+    }
 
-    if (!username1 || !username2) {
+    const { username1, username2 } = body || {};
+
+    if (
+      typeof username1 !== "string" ||
+      typeof username2 !== "string" ||
+      !username1.trim() ||
+      !username2.trim()
+    ) {
       return withCors(
         NextResponse.json({ error: "Both usernames are required." }, { status: 400 }),
         req

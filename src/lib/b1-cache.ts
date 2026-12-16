@@ -205,6 +205,27 @@ export function b1DeleteUserCache(username: string): void {
 // IN-FLIGHT PROMISE DEDUPLICATION (Aynı anda gelen istekleri birleştirme)
 // ============================================================================
 
+export function b1GetInFlightUser(username: string): Promise<B1CachedUserData> | null {
+  if (!ENABLE_B1_CACHE) return null;
+  return inFlightUserPromises.get(normalizeKey(username)) ?? null;
+}
+
+export function b1TrackInFlightUser(
+  username: string,
+  promise: Promise<B1CachedUserData>
+): void {
+  if (!ENABLE_B1_CACHE) return;
+  const key = normalizeKey(username);
+  inFlightUserPromises.set(key, promise);
+  promise
+    .finally(() => {
+      if (inFlightUserPromises.get(key) === promise) {
+        inFlightUserPromises.delete(key);
+      }
+    })
+    .catch(() => {});
+}
+
 export async function b1WithUserDeduplication(
   username: string,
   fetchFn: () => Promise<{ films: LetterboxdItem[]; profileDetails: { displayName: string; avatarUrl?: string } }>
@@ -224,20 +245,16 @@ export async function b1WithUserDeduplication(
 
   // 3. Yeni isteği başlat ve haritaya kaydet
   const promise = (async () => {
-    try {
-      const data = await fetchFn();
-      b1SetUserCache(key, data);
-      return {
-        films: data.films,
-        profileDetails: data.profileDetails,
-        cachedAt: Date.now(),
-      };
-    } finally {
-      inFlightUserPromises.delete(key);
-    }
+    const data = await fetchFn();
+    b1SetUserCache(key, data);
+    return {
+      films: data.films,
+      profileDetails: data.profileDetails,
+      cachedAt: Date.now(),
+    };
   })();
 
-  inFlightUserPromises.set(key, promise);
+  b1TrackInFlightUser(key, promise);
   return promise;
 }
 

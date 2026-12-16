@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ComparisonResult, WatchlistItem, MIN_HOT_TAKE_DIFF, PersonSynergy, MatchedMovie } from "@/lib/types";
-import { computeCinemaSynergy, formatMovieYearAndDirector } from "@/lib/movie-credits";
+import { computeCinemaSynergy, formatMovieYearAndDirector, getMovieCredits } from "@/lib/movie-credits";
 import {
   Flame,
   Award,
@@ -25,7 +25,8 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { LetterboxdStars } from "./LetterboxdStars";
 import { AvatarImage } from "./AvatarImage";
-import { normalizeTitle, getLetterboxdUrl, getPersonLetterboxdUrl } from "@/lib/letterboxd";
+import { normalizeTitle } from "@/lib/username-utils";
+import { getLetterboxdUrl, getPersonLetterboxdUrl, collectWatchedSlugs } from "@/lib/letterboxd-urls";
 import { getApiUrl } from "@/lib/api-config";
 import { ShareMatchModal } from "./ShareMatchModal";
 import { useLanguage } from "./LanguageProvider";
@@ -46,6 +47,8 @@ type SortOption =
   | "year_asc"
   | "title_asc"
   | "title_desc"
+  | "director_asc"
+  | "director_desc"
   | "user1_high"
   | "user1_low"
   | "user2_high"
@@ -169,6 +172,23 @@ function getSortGroups(
           label: d.sortTitleDesc,
           displayTitle: d.sortTitleDesc,
           category: d.sortTitleCategory,
+        },
+      ],
+    },
+    {
+      category: d.sortDirectorCategory,
+      options: [
+        {
+          id: "director_asc",
+          label: d.sortDirectorAsc,
+          displayTitle: d.sortDirectorAsc,
+          category: d.sortDirectorCategory,
+        },
+        {
+          id: "director_desc",
+          label: d.sortDirectorDesc,
+          displayTitle: d.sortDirectorDesc,
+          category: d.sortDirectorCategory,
         },
       ],
     },
@@ -488,14 +508,30 @@ export const ComparisonDashboard = ({
   };
 
   // Hot takes: minimum MIN_HOT_TAKE_DIFF star difference and both users rated
-  const hotTakesFiltered = [...result.sharedMovies]
-    .filter((m) => m.user1Rating !== null && m.user2Rating !== null && m.ratingDiff >= MIN_HOT_TAKE_DIFF)
-    .sort((a, b) => b.ratingDiff - a.ratingDiff);
+  const hotTakesFiltered = useMemo(
+    () =>
+      [...result.sharedMovies]
+        .filter((m) => m.user1Rating !== null && m.user2Rating !== null && m.ratingDiff >= MIN_HOT_TAKE_DIFF)
+        .sort((a, b) => b.ratingDiff - a.ratingDiff),
+    [result.sharedMovies]
+  );
 
-  // Top Agreed Favorites (Mutual Favorites): maximum 1.5 star difference (ratingDiff <= 1.5) and both users rated
-  const favoritesFiltered = [...result.sharedMovies]
-    .filter((m) => m.user1Rating !== null && m.user2Rating !== null && m.ratingDiff <= 1.5)
-    .sort((a, b) => b.averageRating - a.averageRating);
+  // Top Agreed Favorites (Mutual Favorites): both users rated >= 3.0★, average >= 3.5★, max 1.5★ diff
+  const favoritesFiltered = useMemo(
+    () =>
+      [...result.sharedMovies]
+        .filter(
+          (m) =>
+            m.user1Rating !== null &&
+            m.user2Rating !== null &&
+            m.ratingDiff <= 1.5 &&
+            m.user1Rating >= 3.0 &&
+            m.user2Rating >= 3.0 &&
+            m.averageRating >= 3.5
+        )
+        .sort((a, b) => b.averageRating - a.averageRating),
+    [result.sharedMovies]
+  );
 
   const isShareUnavailable = favoritesFiltered.length === 0 && hotTakesFiltered.length === 0;
 
@@ -622,22 +658,40 @@ export const ComparisonDashboard = ({
       return;
     }
 
+    const controller = new AbortController();
     setIsLoadingWatchlist(true);
-    fetch(
-      getApiUrl(
-        `/api/watchlist?user1=${encodeURIComponent(result.user1.username)}&user2=${encodeURIComponent(
-          result.user2.username
-        )}`
-      )
-    )
-      .then((res) => res.json())
+    const watchedSlugs = collectWatchedSlugs(result);
+    fetch(getApiUrl("/api/watchlist"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user1: result.user1.username,
+        user2: result.user2.username,
+        watchedSlugs,
+      }),
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((data) => {
+        if (controller.signal.aborted) return;
         if (data.recommendations && data.recommendations.length > 0) {
           setWatchlistMovies(data.recommendations);
         }
       })
-      .catch((err) => console.warn("Watchlist fetch error:", err))
-      .finally(() => setIsLoadingWatchlist(false));
+      .catch((err: any) => {
+        if (err?.name === "AbortError" || controller.signal.aborted) return;
+        console.warn("Watchlist fetch error:", err);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingWatchlist(false);
+        }
+      });
+
+    return () => controller.abort();
   }, [result, prefetchedWatchlist, isWatchlistPrefetching]);
 
   const handleSpotlightTouchStart = (e: React.TouchEvent) => {
@@ -766,50 +820,53 @@ export const ComparisonDashboard = ({
   }, [result.isGenreMatchFallback, result.cinemaSynergy, result.sharedMovies]);
 
   // Top Agreed (Tie Detection)
-  const ratedShared = result.sharedMovies.filter(
-    (m) =>
-      m.user1Rating !== null &&
-      m.user2Rating !== null &&
-      m.user1Rating > 0 &&
-      m.user2Rating > 0
-  );
-
-  const candidatePool = ratedShared.length > 0 ? ratedShared : result.sharedMovies;
-  const maxAvg =
-    candidatePool.length > 0
-      ? Math.max(...candidatePool.map((m) => m.averageRating))
-      : result.topMatch?.averageRating || 0;
-
-  // 1. Zirve ortalamaya (maxAvg) sahip filmleri bul
-  const topAvgCandidates = candidatePool.filter((m) => m.averageRating === maxAvg);
-
-  // 2. Bu zirve filmler arasındaki EN KÜÇÜK puan farkını (minDiff) tespit et
-  const minDiff =
-    topAvgCandidates.length > 0
-      ? Math.min(...topAvgCandidates.map((m) => m.ratingDiff))
-      : 0;
-
-  // 3. YALNIZCA hem zirve ortalamaya HEM DE en düşük farka sahip filmleri berabere (deste) kabul et
-  // Böylece örneğin (4 ve 4) varken (5 ve 3) desteye sızamaz, tek kart olarak 4 ve 4 öne çıkar.
-  const tiedCandidates = topAvgCandidates.filter((m) => m.ratingDiff === minDiff);
-
-  tiedCandidates.sort((a, b) => {
-    const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
-    if (yearDiff !== 0) return yearDiff;
-    return a.filmTitle.localeCompare(b.filmTitle, "tr");
-  });
-
-  if (result.topMatch) {
-    const matchIdx = tiedCandidates.findIndex(
+  const { ratedShared, maxAvg, tiedCandidates } = useMemo(() => {
+    const rated = result.sharedMovies.filter(
       (m) =>
-        (m.slug && m.slug === result.topMatch?.slug) ||
-        m.filmTitle === result.topMatch?.filmTitle
+        m.user1Rating !== null &&
+        m.user2Rating !== null &&
+        m.user1Rating > 0 &&
+        m.user2Rating > 0
     );
-    if (matchIdx > 0) {
-      const [matched] = tiedCandidates.splice(matchIdx, 1);
-      tiedCandidates.unshift(matched);
+
+    const candidatePool = rated.length > 0 ? rated : result.sharedMovies;
+    const peakAvg =
+      candidatePool.length > 0
+        ? Math.max(...candidatePool.map((m) => m.averageRating))
+        : result.topMatch?.averageRating || 0;
+
+    // 1. Zirve ortalamaya (peakAvg) sahip filmleri bul
+    const topAvgCandidates = candidatePool.filter((m) => m.averageRating === peakAvg);
+
+    // 2. Bu zirve filmler arasındaki EN KÜÇÜK puan farkını (minDiff) tespit et
+    const minDiff =
+      topAvgCandidates.length > 0
+        ? Math.min(...topAvgCandidates.map((m) => m.ratingDiff))
+        : 0;
+
+    // 3. YALNIZCA hem zirve ortalamaya HEM DE en düşük farka sahip filmleri berabere (deste) kabul et
+    const tied = topAvgCandidates.filter((m) => m.ratingDiff === minDiff);
+
+    tied.sort((a, b) => {
+      const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
+      if (yearDiff !== 0) return yearDiff;
+      return a.filmTitle.localeCompare(b.filmTitle, "tr");
+    });
+
+    if (result.topMatch) {
+      const matchIdx = tied.findIndex(
+        (m) =>
+          (m.slug && m.slug === result.topMatch?.slug) ||
+          m.filmTitle === result.topMatch?.filmTitle
+      );
+      if (matchIdx > 0) {
+        const [matched] = tied.splice(matchIdx, 1);
+        tied.unshift(matched);
+      }
     }
-  }
+
+    return { ratedShared: rated, maxAvg: peakAvg, tiedCandidates: tied };
+  }, [result.sharedMovies, result.topMatch]);
 
   const totalTied = tiedCandidates.length;
   const isTied = totalTied > 1;
@@ -823,46 +880,50 @@ export const ComparisonDashboard = ({
   const endTiedNum = Math.min((safePageIndex + 1) * 3, totalTied);
 
   // Hot Takes (Tie Detection - Peak Rating Difference; never use unshared fallback recommendations)
-  const hotTakesCandidatesPool = result.isGenreMatchFallback ? [] : ratedShared;
+  const hotTakesTiedCandidates = useMemo(() => {
+    const hotTakesCandidatesPool = result.isGenreMatchFallback ? [] : ratedShared;
 
-  const maxHotTakeDiff =
-    hotTakesCandidatesPool.length > 0
-      ? Math.max(
-          ...hotTakesCandidatesPool.map((m) =>
-            Math.abs(Number(m.user1Rating ?? 0) - Number(m.user2Rating ?? 0))
+    const maxHotTakeDiff =
+      hotTakesCandidatesPool.length > 0
+        ? Math.max(
+            ...hotTakesCandidatesPool.map((m) =>
+              Math.abs(Number(m.user1Rating ?? 0) - Number(m.user2Rating ?? 0))
+            )
           )
-        )
-      : 0;
+        : 0;
 
-  // 1. Zirve puan farkına (maxHotTakeDiff) sahip filmleri topla (En az MIN_HOT_TAKE_DIFF kadar fark olmalı)
-  const hotTakesTiedCandidates =
-    hotTakesCandidatesPool.length > 0 && maxHotTakeDiff >= MIN_HOT_TAKE_DIFF
-      ? hotTakesCandidatesPool.filter(
-          (m) =>
-            Math.abs(Number(m.user1Rating ?? 0) - Number(m.user2Rating ?? 0)) === maxHotTakeDiff
-        )
-      : [];
+    // 1. Zirve puan farkına (maxHotTakeDiff) sahip filmleri topla (En az MIN_HOT_TAKE_DIFF kadar fark olmalı)
+    const tied =
+      hotTakesCandidatesPool.length > 0 && maxHotTakeDiff >= MIN_HOT_TAKE_DIFF
+        ? hotTakesCandidatesPool.filter(
+            (m) =>
+              Math.abs(Number(m.user1Rating ?? 0) - Number(m.user2Rating ?? 0)) === maxHotTakeDiff
+          )
+        : [];
 
-  // 2. Sıralama: En yüksek ortalama puana göre, eşitse yıla ve başlığa göre
-  hotTakesTiedCandidates.sort((a, b) => {
-    const avgDiff = b.averageRating - a.averageRating;
-    if (avgDiff !== 0) return avgDiff;
-    const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
-    if (yearDiff !== 0) return yearDiff;
-    return a.filmTitle.localeCompare(b.filmTitle, "tr");
-  });
+    // 2. Sıralama: En yüksek ortalama puana göre, eşitse yıla ve başlığa göre
+    tied.sort((a, b) => {
+      const avgDiff = b.averageRating - a.averageRating;
+      if (avgDiff !== 0) return avgDiff;
+      const yearDiff = (b.filmYear || 0) - (a.filmYear || 0);
+      if (yearDiff !== 0) return yearDiff;
+      return a.filmTitle.localeCompare(b.filmTitle, "tr");
+    });
 
-  // Eğer backend'den gelen result.hotTakes[0] varsa ve listedeyse başa al
-  if (result.hotTakes && result.hotTakes.length > 0) {
-    const topH = result.hotTakes[0];
-    const matchIdx = hotTakesTiedCandidates.findIndex(
-      (m) => (m.slug && m.slug === topH.slug) || m.filmTitle === topH.filmTitle
-    );
-    if (matchIdx > 0) {
-      const [matched] = hotTakesTiedCandidates.splice(matchIdx, 1);
-      hotTakesTiedCandidates.unshift(matched);
+    // Eğer backend'den gelen result.hotTakes[0] varsa ve listedeyse başa al
+    if (result.hotTakes && result.hotTakes.length > 0) {
+      const topH = result.hotTakes[0];
+      const matchIdx = tied.findIndex(
+        (m) => (m.slug && m.slug === topH.slug) || m.filmTitle === topH.filmTitle
+      );
+      if (matchIdx > 0) {
+        const [matched] = tied.splice(matchIdx, 1);
+        tied.unshift(matched);
+      }
     }
-  }
+
+    return tied;
+  }, [result.isGenreMatchFallback, result.hotTakes, ratedShared]);
 
   const totalHotTakesTied = hotTakesTiedCandidates.length;
   const isHotTakesTied = totalHotTakesTied > 1;
@@ -879,14 +940,24 @@ export const ComparisonDashboard = ({
   const rouletteRecommendations = useMemo(() => {
     // İki kullanıcının da izlediği tüm filmleri topla (User 1 veya User 2 tarafından izlenen herhangi bir film elenir)
     const watchedSlugs = new Set<string>();
-    const watchedTitles = new Set<string>();
+    const watchedTitleYears = new Map<string, Set<number | "unknown">>();
 
-    const recordWatched = (items?: { slug?: string; filmTitle?: string; title?: string; link?: string }[]) => {
+    const recordWatched = (
+      items?: { slug?: string; filmTitle?: string; title?: string; link?: string; filmYear?: number }[]
+    ) => {
       if (!items) return;
       for (const item of items) {
         if (item.slug) watchedSlugs.add(item.slug.toLowerCase().trim());
         const t = item.filmTitle || item.title || "";
-        if (t) watchedTitles.add(normalizeTitle(t));
+        if (t) {
+          const norm = normalizeTitle(t);
+          if (norm) {
+            if (!watchedTitleYears.has(norm)) {
+              watchedTitleYears.set(norm, new Set());
+            }
+            watchedTitleYears.get(norm)!.add(item.filmYear ?? "unknown");
+          }
+        }
         if (item.link) {
           const m = item.link.match(/\/film\/([^\/]+)\//i);
           if (m && m[1]) watchedSlugs.add(m[1].toLowerCase().trim());
@@ -901,11 +972,16 @@ export const ComparisonDashboard = ({
     const isWatchedByEither = (m: WatchlistItem) => {
       const s = (m.slug || "").toLowerCase().trim();
       if (s && watchedSlugs.has(s)) return true;
-      const t = normalizeTitle(m.filmTitle || "");
-      if (t && watchedTitles.has(t)) return true;
       if (m.letterboxdUrl) {
         const match = m.letterboxdUrl.match(/\/film\/([^\/]+)\//i);
         if (match && match[1] && watchedSlugs.has(match[1].toLowerCase().trim())) return true;
+      }
+      const t = normalizeTitle(m.filmTitle || "");
+      if (t && watchedTitleYears.has(t)) {
+        const years = watchedTitleYears.get(t)!;
+        if (!m.filmYear || years.has("unknown") || years.has(m.filmYear)) {
+          return true;
+        }
       }
       return false;
     };
@@ -940,7 +1016,7 @@ export const ComparisonDashboard = ({
     }
   }, [rouletteRecommendations]);
 
-  const bulletsTotal = 6;
+  const bulletsTotal = rouletteRecommendations.length > 0 ? Math.min(6, rouletteRecommendations.length) : 6;
   const bulletsRemaining = Math.max(0, bulletsTotal - spentBullets);
   const hasFired = spentBullets > 0;
   const activeMovieIndex = Math.max(0, Math.min(spentBullets - 1, rouletteRecommendations.length - 1));
@@ -962,7 +1038,7 @@ export const ComparisonDashboard = ({
     setCylinderAngle((prev) => prev + 60);
   };
 
-  const getFilteredMovies = () => {
+  const filteredMovies = useMemo(() => {
     let list = result.sharedMovies;
     if (activeTab === "favorites") {
       list = favoritesFiltered;
@@ -991,40 +1067,60 @@ export const ComparisonDashboard = ({
         return b.filmTitle.localeCompare(a.filmTitle, language, { numeric: true, sensitivity: "base" });
       }
 
+      const tieBreakByMeta = () => {
+        if (b.averageRating !== a.averageRating) return b.averageRating - a.averageRating;
+        const yDiff = (b.filmYear || 0) - (a.filmYear || 0);
+        if (yDiff !== 0) return yDiff;
+        return a.filmTitle.localeCompare(b.filmTitle, language, { numeric: true, sensitivity: "base" });
+      };
+
+      if (sortBy === "director_asc" || sortBy === "director_desc") {
+        const dirA = (a.director || getMovieCredits(a).director || "").trim();
+        const dirB = (b.director || getMovieCredits(b).director || "").trim();
+        if (!dirA && !dirB) return tieBreakByMeta();
+        if (!dirA) return 1;
+        if (!dirB) return -1;
+        const cmp =
+          sortBy === "director_asc"
+            ? dirA.localeCompare(dirB, language, { numeric: true, sensitivity: "base" })
+            : dirB.localeCompare(dirA, language, { numeric: true, sensitivity: "base" });
+        return cmp !== 0 ? cmp : tieBreakByMeta();
+      }
+
       if (sortBy === "user1_high") {
         const rA = a.user1Rating && a.user1Rating > 0 ? a.user1Rating : null;
         const rB = b.user1Rating && b.user1Rating > 0 ? b.user1Rating : null;
-        if (rA === null && rB === null) return 0;
+        if (rA === null && rB === null) return tieBreakByMeta();
         if (rA === null) return 1;
         if (rB === null) return -1;
-        return rB - rA;
+        return rB !== rA ? rB - rA : tieBreakByMeta();
       }
 
       if (sortBy === "user1_low") {
         const rA = a.user1Rating && a.user1Rating > 0 ? a.user1Rating : null;
         const rB = b.user1Rating && b.user1Rating > 0 ? b.user1Rating : null;
-        if (rA === null && rB === null) return 0;
+        if (rA === null && rB === null) return tieBreakByMeta();
         if (rA === null) return 1;
         if (rB === null) return -1;
-        return rA - rB;
+        return rA !== rB ? rA - rB : tieBreakByMeta();
       }
 
       if (sortBy === "user2_high") {
         const rA = a.user2Rating && a.user2Rating > 0 ? a.user2Rating : null;
         const rB = b.user2Rating && b.user2Rating > 0 ? b.user2Rating : null;
-        if (rA === null && rB === null) return 0;
+        if (rA === null && rB === null) return tieBreakByMeta();
         if (rA === null) return 1;
         if (rB === null) return -1;
-        return rB - rA;
+        return rB !== rA ? rB - rA : tieBreakByMeta();
       }
 
       if (sortBy === "user2_low") {
         const rA = a.user2Rating && a.user2Rating > 0 ? a.user2Rating : null;
         const rB = b.user2Rating && b.user2Rating > 0 ? b.user2Rating : null;
-        if (rA === null && rB === null) return 0;
+        if (rA === null && rB === null) return tieBreakByMeta();
         if (rA === null) return 1;
         if (rB === null) return -1;
-        return rA - rB;
+        return rA !== rB ? rA - rB : tieBreakByMeta();
       }
 
       const hasR1A = a.user1Rating !== null && !isNaN(Number(a.user1Rating)) && Number(a.user1Rating) > 0;
@@ -1058,9 +1154,7 @@ export const ComparisonDashboard = ({
     });
 
     return sorted;
-  };
-
-  const filteredMovies = getFilteredMovies();
+  }, [result.sharedMovies, activeTab, favoritesFiltered, hotTakesFiltered, sortBy, language]);
   const displayedMovies = filteredMovies.slice(0, visibleCount);
   const hasMore = visibleCount < filteredMovies.length;
 
@@ -1122,14 +1216,14 @@ export const ComparisonDashboard = ({
 
               <AnimatePresence>
                 {isShareUnavailable && isShareUnavailableOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                    transition={{ duration: 0.18, ease: "easeOut" }}
-                    className="absolute top-[calc(100%+10px)] left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0 z-[100] w-[min(300px,calc(100vw-2rem))]"
-                  >
-                    <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#FF8000]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(255,128,0,0.25)] rounded-xl p-3 text-left">
+                  <div className="absolute top-[calc(100%+10px)] left-1/2 -translate-x-1/2 sm:left-auto sm:right-0 sm:translate-x-0 z-[100] w-[min(300px,calc(100vw-2rem))]">
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                      transition={{ duration: 0.18, ease: "easeOut" }}
+                      className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#FF8000]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(255,128,0,0.25)] rounded-xl p-3 text-left"
+                    >
                       <div className="flex items-center space-x-1.5 pb-1.5 mb-1.5 border-b border-[#2C3440]/80">
                         <AlertCircle className="w-3.5 h-3.5 text-[#FF8000] shrink-0" />
                         <span className="text-[10px] font-bold text-[#FF8000] uppercase tracking-wider">
@@ -1141,8 +1235,8 @@ export const ComparisonDashboard = ({
                       </p>
                       {/* Arrow caret pointing up to the button */}
                       <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 sm:left-auto sm:right-8 sm:translate-x-0 w-3 h-3 rotate-45 bg-[#1B2228] border-t border-l border-[#FF8000]/70 pointer-events-none" />
-                    </div>
-                  </motion.div>
+                    </motion.div>
+                  </div>
                 )}
               </AnimatePresence>
             </div>
@@ -1176,14 +1270,14 @@ export const ComparisonDashboard = ({
 
               <AnimatePresence>
                 {isContactOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                    transition={{ duration: 0.16, ease: "easeOut" }}
-                    className="absolute top-[calc(100%+10px)] right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 z-[100] w-[248px] max-w-[calc(100vw-2rem)]"
-                  >
-                    <div className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#40BCF4]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(64,188,244,0.25)] rounded-xl p-1.5 divide-y divide-[#2C3440]">
+                  <div className="absolute top-[calc(100%+10px)] right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 z-[100] w-[248px] max-w-[calc(100vw-2rem)]">
+                    <motion.div
+                      initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                      transition={{ duration: 0.16, ease: "easeOut" }}
+                      className="relative bg-[#1B2228]/95 backdrop-blur-md border border-[#40BCF4]/70 shadow-[0_12px_32px_rgba(0,0,0,0.8),0_0_20px_rgba(64,188,244,0.25)] rounded-xl p-1.5 divide-y divide-[#2C3440]"
+                    >
                       {/* Gmail */}
                       <button
                         type="button"
@@ -1245,8 +1339,8 @@ export const ComparisonDashboard = ({
 
                       {/* Arrow caret */}
                       <div className="absolute -top-1.5 right-10 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 w-3 h-3 rotate-45 bg-[#1B2228] border-t border-l border-[#40BCF4]/70 pointer-events-none" />
-                    </div>
-                  </motion.div>
+                    </motion.div>
+                  </div>
                 )}
               </AnimatePresence>
             </div>
@@ -1407,8 +1501,9 @@ export const ComparisonDashboard = ({
                       </p>
                     </div>
                     <span className="text-[11px] font-semibold px-3 py-1 rounded-full bg-[#1B2228] border border-[#2C3440] text-[#9AB0C6] shrink-0">
-                      {user1RatedShared.length > 0
-                        ? d.sharedRatingsPill(user1RatedShared.length)
+                      {!result.isGenreMatchFallback &&
+                      (user1RatedShared.length > 0 || user2RatedShared.length > 0)
+                        ? d.synergySharedFilmsPill(result.sharedMovies.length)
                         : d.overallProfileAvgPill}
                     </span>
                   </div>
@@ -2215,13 +2310,13 @@ export const ComparisonDashboard = ({
                                   <Crosshair className="w-5 h-5 sm:w-6 sm:h-6 text-[#40BCF4] animate-pulse" />
                                 </div>
                                 <span className="text-[10px] font-black text-white uppercase tracking-wider">
-                                  {d.rouletteRoundsCount}
+                                  {d.rouletteRoundsCount(bulletsTotal)}
                                 </span>
                                 <span className="text-[8.5px] text-[#40BCF4] font-bold tracking-widest mt-0.5 uppercase">
                                   {d.rouletteRoundsLoaded}
                                 </span>
                                 <div className="absolute top-1.5 left-1.5 bg-[#14181C]/90 border border-[#40BCF4]/50 px-1.5 py-0.5 rounded text-[8px] font-black text-[#40BCF4]">
-                                  #1-6
+                                  {bulletsTotal === 1 ? "#1" : `#1-${bulletsTotal}`}
                                 </div>
                               </motion.div>
                             )}
@@ -2239,7 +2334,7 @@ export const ComparisonDashboard = ({
                             <span className="text-xs sm:text-sm text-[#9AB0C6] font-medium">
                               {bulletsRemaining > 0
                                 ? d.bulletsLeftParen(bulletsRemaining)
-                                : d.allBulletsSpentParen}
+                                : d.allBulletsSpentParen(bulletsTotal)}
                             </span>
                           </div>
 
@@ -2303,12 +2398,18 @@ export const ComparisonDashboard = ({
                                     <span className="text-[#9AB0C6]">
                                       {d.fromWatchlistPrefix}{" "}
                                       <a
-                                        href={`https://letterboxd.com/${currentRouletteMovie.fromUser}/watchlist/`}
+                                        href={`https://letterboxd.com/${encodeURIComponent(
+                                          currentRouletteMovie.fromUser || ""
+                                        )}/watchlist/`}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="text-white font-bold hover:text-[#40BCF4] transition-colors underline decoration-[#40BCF4]/40"
                                       >
-                                        {d.userWatchlistLink(currentRouletteMovie.fromUser || "")}
+                                        {d.userWatchlistLink(
+                                          currentRouletteMovie.fromUserDisplayName ||
+                                            currentRouletteMovie.fromUser ||
+                                            ""
+                                        )}
                                       </a>
                                     </span>
                                   </div>
@@ -2333,7 +2434,7 @@ export const ComparisonDashboard = ({
                           <p className="text-xs text-[#9AB0C6]/80 italic">
                             {bulletsRemaining > 0
                               ? d.rouletteFireHint
-                              : d.rouletteEmptyHint}
+                              : d.rouletteEmptyHint(bulletsTotal)}
                           </p>
                         </div>
 
@@ -2410,7 +2511,7 @@ export const ComparisonDashboard = ({
                             transition={{ duration: 0.32, ease: "easeOut" }}
                             whileHover={bulletsRemaining > 0 ? { scale: 1.06 } : undefined}
                             whileTap={bulletsRemaining > 0 ? { scale: 0.94 } : undefined}
-                            title={bulletsRemaining > 0 ? d.rouletteButtonActiveTitle : d.rouletteButtonEmptyTitle}
+                            title={bulletsRemaining > 0 ? d.rouletteButtonActiveTitle : d.rouletteButtonEmptyTitle(bulletsTotal)}
                             aria-label={d.rouletteButtonAria}
                             className={`relative p-1 rounded-full bg-[#14181C] border shadow-[0_4px_16px_rgba(0,0,0,0.6)] transition-all focus:outline-none ${
                               bulletsRemaining === 0
@@ -2440,8 +2541,9 @@ export const ComparisonDashboard = ({
                                 const cy = 22 * Math.sin(rad);
 
                                 // Her çevirmede bir tane mermi kaybolsun
-                                const isSpent = k < spentBullets;
-                                const isActive = k === spentBullets && bulletsRemaining > 0;
+                                const isLoadedChamber = k < bulletsTotal;
+                                const isSpent = !isLoadedChamber || k < spentBullets;
+                                const isActive = isLoadedChamber && k === spentBullets && bulletsRemaining > 0;
 
                                 return (
                                   <g key={`chamber-${k}`}>
@@ -2615,17 +2717,25 @@ export const ComparisonDashboard = ({
           {/* Right Controls: Sort Dropdown (Available on all tabs) */}
           <div className="flex items-center space-x-2.5 w-full md:w-auto justify-end">
             {/* Sort Dropdown */}
-            <div className="relative shrink-0">
+            <div className="relative shrink-0 w-60 sm:w-64 max-w-[calc(100vw-2rem)]">
               <button
                 type="button"
                 onClick={() => setIsSortOpen(!isSortOpen)}
-                className="flex items-center space-x-1.5 text-xs font-semibold text-[#9AB0C6] hover:text-white transition-colors cursor-pointer px-3 py-1.5 rounded-lg bg-[#1B2228] border border-[#2C3440] hover:border-[#9AB0C6]/40 shadow-sm"
+                className="w-full flex items-center justify-between gap-2 text-xs font-semibold text-[#9AB0C6] hover:text-white transition-colors cursor-pointer px-3 py-1.5 rounded-lg bg-[#1B2228] border border-[#2C3440] hover:border-[#9AB0C6]/40 shadow-sm"
               >
-                <span className="text-[#9AB0C6] font-normal uppercase tracking-wider text-[11px]">{d.sortPrefix}</span>
-                <span className="text-white font-bold">
-                  {currentSortConfig.displayTitle}
+                <span className="flex items-center space-x-1.5 min-w-0">
+                  <span className="text-[#9AB0C6] font-normal uppercase tracking-wider text-[11px] shrink-0">
+                    {d.sortPrefix}
+                  </span>
+                  <span className="text-white font-bold truncate">
+                    {currentSortConfig.displayTitle}
+                  </span>
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-[#9AB0C6]" />
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-[#9AB0C6] shrink-0 transition-transform duration-200 ${
+                    isSortOpen ? "rotate-180" : ""
+                  }`}
+                />
               </button>
 
               {isSortOpen && (
@@ -2634,7 +2744,7 @@ export const ComparisonDashboard = ({
                     className="fixed inset-0 z-40"
                     onClick={() => setIsSortOpen(false)}
                   />
-                  <div className="absolute right-0 top-full mt-2 z-50 bg-[#1B2228] border border-[#2C3440] rounded-xl shadow-2xl py-2 w-60 sm:w-64 max-w-[calc(100vw-2rem)] text-xs text-white max-h-[70dvh] sm:max-h-96 overflow-y-auto">
+                  <div className="absolute left-0 right-0 top-full mt-2 z-50 w-full bg-[#1B2228] border border-[#2C3440] rounded-xl shadow-2xl py-2 text-xs text-white max-h-[70dvh] sm:max-h-96 overflow-y-auto">
                     {sortGroups.map((group, gIdx) => {
                       const headerColorClass =
                         group.accentColor === "green"

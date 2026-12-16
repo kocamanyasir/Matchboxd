@@ -10,6 +10,7 @@
  */
 
 import { MatchedMovie, PersonSynergy, CinemaSynergyResult } from "./types";
+import { extractYearFromSlug } from "./username-utils";
 
 export interface MovieCredits {
   director?: string;
@@ -397,16 +398,7 @@ export const MOVIE_CREDITS_DATABASE: Record<string, MovieCredits> = {
 // Title normalize index for rapid matching
 const TITLE_INDEX = new Map<string, MovieCredits>();
 for (const [slug, credits] of Object.entries(MOVIE_CREDITS_DATABASE)) {
-  let entryYear = credits.year;
-  if (!entryYear) {
-    const ym = slug.match(/-(\d{4})$/);
-    if (ym) {
-      const parsed = parseInt(ym[1], 10);
-      if (parsed >= 1900 && parsed <= 2030) {
-        entryYear = parsed;
-      }
-    }
-  }
+  const entryYear = credits.year ?? extractYearFromSlug(slug);
   const creditsWithYear: MovieCredits = { ...credits, year: entryYear };
 
   const normSlug = normalizeMovieKey(slug);
@@ -415,17 +407,19 @@ for (const [slug, credits] of Object.entries(MOVIE_CREDITS_DATABASE)) {
   const words = slug.replace(/-/g, " ");
   TITLE_INDEX.set(normalizeMovieKey(words), creditsWithYear);
 
-  // Yıl ekli slug'ların temiz halini de kaydet (örn: dune-2021 -> dune)
-  const cleanSlug = slug.replace(/-\d{4}$/, "");
-  if (cleanSlug !== slug) {
-    const normClean = normalizeMovieKey(cleanSlug);
-    if (!TITLE_INDEX.has(normClean)) {
-      TITLE_INDEX.set(normClean, creditsWithYear);
-    }
-    const cleanWords = cleanSlug.replace(/-/g, " ");
-    const normCleanWords = normalizeMovieKey(cleanWords);
-    if (!TITLE_INDEX.has(normCleanWords)) {
-      TITLE_INDEX.set(normCleanWords, creditsWithYear);
+  // Yıl ekli slug'ların temiz halini de kaydet (örn: dune-2021 -> dune), başlık yılına dokunmadan
+  if (extractYearFromSlug(slug) !== undefined) {
+    const cleanSlug = slug.replace(/-\d{4}$/, "");
+    if (cleanSlug !== slug) {
+      const normClean = normalizeMovieKey(cleanSlug);
+      if (!TITLE_INDEX.has(normClean)) {
+        TITLE_INDEX.set(normClean, creditsWithYear);
+      }
+      const cleanWords = cleanSlug.replace(/-/g, " ");
+      const normCleanWords = normalizeMovieKey(cleanWords);
+      if (!TITLE_INDEX.has(normCleanWords)) {
+        TITLE_INDEX.set(normCleanWords, creditsWithYear);
+      }
     }
   }
 }
@@ -468,7 +462,7 @@ export function getMovieCredits(movie: {
       }
     }
 
-    if (!dbCredits) {
+    if (!dbCredits && extractYearFromSlug(movie.slug, movie.filmTitle) !== undefined) {
       const cleanSlug = movie.slug.replace(/-\d{4}$/, "");
       const cleanSlugKey = normalizeMovieKey(cleanSlug);
       if (TITLE_INDEX.has(cleanSlugKey)) {
@@ -554,6 +548,43 @@ export function computeCinemaSynergy(sharedMovies: MatchedMovie[]): CinemaSynerg
   const directorMap = new Map<string, StatCollector>();
   const actorMap = new Map<string, StatCollector>();
 
+  // Merges local DB entries (no URL) with scraped JSON-LD entries (with sameAs URL)
+  // while still keeping distinct people with identical names separated when their URLs differ.
+  const resolveStatEntry = (
+    map: Map<string, StatCollector>,
+    name: string,
+    url?: string
+  ): { key: string; stat: StatCollector } => {
+    if (url) {
+      const existingByUrl = map.get(url);
+      if (existingByUrl) return { key: url, stat: existingByUrl };
+
+      const existingByName = map.get(name);
+      if (existingByName && !existingByName.letterboxdUrl) {
+        map.delete(name);
+        existingByName.letterboxdUrl = url;
+        map.set(url, existingByName);
+        return { key: url, stat: existingByName };
+      }
+
+      const created: StatCollector = { name, ratings: [], filmTitles: [], letterboxdUrl: url };
+      map.set(url, created);
+      return { key: url, stat: created };
+    }
+
+    const existingByName = map.get(name);
+    if (existingByName) return { key: name, stat: existingByName };
+
+    const matchingEntries = Array.from(map.entries()).filter(([, stat]) => stat.name === name);
+    if (matchingEntries.length === 1) {
+      return { key: matchingEntries[0][0], stat: matchingEntries[0][1] };
+    }
+
+    const created: StatCollector = { name, ratings: [], filmTitles: [] };
+    map.set(name, created);
+    return { key: name, stat: created };
+  };
+
   for (const movie of sharedMovies) {
     const credits = getMovieCredits(movie);
 
@@ -583,17 +614,12 @@ export function computeCinemaSynergy(sharedMovies: MatchedMovie[]): CinemaSynerg
       const seenDirKeys = new Set<string>();
       for (const dName of directors) {
         const dUrl = movie.directorUrls?.[dName];
-        const mapKey = dUrl || dName;
-        if (seenDirKeys.has(mapKey)) continue;
-        seenDirKeys.add(mapKey);
+        const { key, stat } = resolveStatEntry(directorMap, dName, dUrl);
+        if (seenDirKeys.has(key)) continue;
+        seenDirKeys.add(key);
 
-        if (!directorMap.has(mapKey)) {
-          directorMap.set(mapKey, { name: dName, ratings: [], filmTitles: [], letterboxdUrl: dUrl });
-        }
-        const dStat = directorMap.get(mapKey)!;
-        if (!dStat.letterboxdUrl && dUrl) dStat.letterboxdUrl = dUrl;
-        dStat.ratings.push(movieScore);
-        dStat.filmTitles.push(movie.filmTitle);
+        stat.ratings.push(movieScore);
+        stat.filmTitles.push(movie.filmTitle);
       }
     }
 
@@ -604,17 +630,12 @@ export function computeCinemaSynergy(sharedMovies: MatchedMovie[]): CinemaSynerg
         const aName = rawActor.trim();
         if (!aName) continue;
         const aUrl = movie.castUrls?.[aName];
-        const mapKey = aUrl || aName;
-        if (seenActorKeys.has(mapKey)) continue;
-        seenActorKeys.add(mapKey);
+        const { key, stat } = resolveStatEntry(actorMap, aName, aUrl);
+        if (seenActorKeys.has(key)) continue;
+        seenActorKeys.add(key);
 
-        if (!actorMap.has(mapKey)) {
-          actorMap.set(mapKey, { name: aName, ratings: [], filmTitles: [], letterboxdUrl: aUrl });
-        }
-        const aStat = actorMap.get(mapKey)!;
-        if (!aStat.letterboxdUrl && aUrl) aStat.letterboxdUrl = aUrl;
-        aStat.ratings.push(movieScore);
-        aStat.filmTitles.push(movie.filmTitle);
+        stat.ratings.push(movieScore);
+        stat.filmTitles.push(movie.filmTitle);
       }
     }
   }

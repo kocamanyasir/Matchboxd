@@ -1,4 +1,5 @@
 import { extractCleanUsername } from "./username-utils";
+import { b1GetUserCache } from "./b1-cache";
 
 export async function resolveBoxdItUrl(shortUrl: string): Promise<string | null> {
   try {
@@ -91,6 +92,11 @@ export async function validateLetterboxdUsername(username: string): Promise<{
     };
   }
 
+  // Önbellekte zaten varsa anında doğrula
+  if (b1GetUserCache(cleanUsername)) {
+    return { valid: true, username: cleanUsername };
+  }
+
   const headers = {
     "User-Agent":
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -98,49 +104,49 @@ export async function validateLetterboxdUsername(username: string): Promise<{
     "Accept-Language": "en-US,en;q=0.9",
   };
 
-  try {
-    const res = await fetch(`https://letterboxd.com/${cleanUsername}/films/`, {
-      method: "GET",
-      headers,
-      next: { revalidate: 3600 },
-    });
-
-    if (res.status === 404) {
-      return {
-        valid: false,
-        username: cleanUsername,
-        error: `No Letterboxd profile found for @${cleanUsername}.`,
-      };
+  const checkUrl = async (url: string): Promise<"ok" | "not_found" | "other"> => {
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers,
+        cache: "no-store",
+        signal: AbortSignal.timeout(3000),
+      });
+      if (res.status === 404) return "not_found";
+      if (res.ok) return "ok";
+      return "other";
+    } catch {
+      return "other";
     }
+  };
 
-    if (res.ok) {
-      return { valid: true, username: cleanUsername };
-    }
-  } catch {
-    // Fall through to RSS check
+  // Önce en hızlı ve Cloudflare'sız RSS ucunu dene; engellenirse /films/ ve / uçlarını paralel kontrol et
+  const rssStatus = await checkUrl(`https://letterboxd.com/${cleanUsername}/rss/`);
+  if (rssStatus === "not_found") {
+    return {
+      valid: false,
+      username: cleanUsername,
+      error: `No Letterboxd profile found for @${cleanUsername}.`,
+    };
+  }
+  if (rssStatus === "ok") {
+    return { valid: true, username: cleanUsername };
   }
 
-  // Fallback: Letterboxd RSS feed is often reachable even when HTML pages return 403/Cloudflare
-  try {
-    const rssRes = await fetch(`https://letterboxd.com/${cleanUsername}/rss/`, {
-      method: "GET",
-      headers,
-      next: { revalidate: 3600 },
-    });
+  const [filmsStatus, profileStatus] = await Promise.all([
+    checkUrl(`https://letterboxd.com/${cleanUsername}/films/`),
+    checkUrl(`https://letterboxd.com/${cleanUsername}/`),
+  ]);
 
-    if (rssRes.status === 404) {
-      return {
-        valid: false,
-        username: cleanUsername,
-        error: `No Letterboxd profile found for @${cleanUsername}.`,
-      };
-    }
-
-    if (rssRes.ok) {
-      return { valid: true, username: cleanUsername };
-    }
-  } catch {
-    // Ignore transient network errors
+  if (filmsStatus === "ok" || profileStatus === "ok") {
+    return { valid: true, username: cleanUsername };
+  }
+  if (filmsStatus === "not_found" || profileStatus === "not_found") {
+    return {
+      valid: false,
+      username: cleanUsername,
+      error: `No Letterboxd profile found for @${cleanUsername}.`,
+    };
   }
 
   // Could not confirm via HTTP (e.g. Cloudflare 403); allow submission to Puppeteer without showing a false green tick

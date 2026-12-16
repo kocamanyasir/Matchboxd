@@ -8,7 +8,7 @@ import { LetterboxdStars } from "./LetterboxdStars";
 import { AvatarImage } from "./AvatarImage";
 import { useLanguage } from "./LanguageProvider";
 import { SHOWREEL_TRANSLATIONS } from "@/lib/i18n";
-import { getLetterboxdUrl, LETTERBOXD_DEFAULT_POSTER } from "@/lib/letterboxd";
+import { getLetterboxdUrl, LETTERBOXD_DEFAULT_POSTER } from "@/lib/letterboxd-urls";
 import confetti from "canvas-confetti";
 
 interface ShowreelMatchProps {
@@ -187,19 +187,22 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
   const name2 = user2DisplayName || user2Name;
 
   // Build movie pool DIRECTLY from sharedMovies array (preserving full MatchedMovie objects and unique slugs)
-  const basePool: MatchedMovie[] =
-    sharedMovies.length > 0
-      ? sharedMovies
-      : posters.filter(Boolean).map((p, idx) => ({
-          filmTitle: `Film ${idx + 1}`,
-          posterUrl: p,
-          slug: `poster-fallback-${idx}`,
-          ratingDiff: 0,
-          averageRating: 0,
-          user1Rating: null,
-          user2Rating: null,
-          letterboxdUrl: "https://letterboxd.com/",
-        }));
+  const basePool: MatchedMovie[] = React.useMemo(
+    () =>
+      sharedMovies.length > 0
+        ? sharedMovies
+        : posters.filter(Boolean).map((p, idx) => ({
+            filmTitle: `Film ${idx + 1}`,
+            posterUrl: p,
+            slug: `poster-fallback-${idx}`,
+            ratingDiff: 0,
+            averageRating: 0,
+            user1Rating: null,
+            user2Rating: null,
+            letterboxdUrl: "https://letterboxd.com/",
+          })),
+    [sharedMovies, posters]
+  );
 
   // Pad movie pool array to ensure continuous flow across all 8 slots
   const minSize = 16;
@@ -488,7 +491,7 @@ export const ShowreelMatch: React.FC<ShowreelMatchProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.5 }}
-          className="relative z-10 w-full h-full flex flex-col items-center justify-center p-4 overflow-y-auto select-none"
+          className="relative z-10 flex-1 w-full flex flex-col items-center justify-center p-4 select-none"
         >
           {/* Ambient Background Posters Grid */}
           <div className="absolute inset-0 flex items-center justify-center opacity-10 pointer-events-none blur-md scale-90">

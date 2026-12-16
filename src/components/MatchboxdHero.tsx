@@ -25,11 +25,11 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
   initialUser1,
   initialUser2,
 }) => {
-  const [username1, setUsername1] = useState(initialUser1 || "yasirkocaman");
+  const [username1, setUsername1] = useState(initialUser1 || "");
   const [status1, setStatus1] = useState<ValidationStatus>("idle");
   const [error1, setError1] = useState<string | null>(null);
 
-  const [username2, setUsername2] = useState(initialUser2 || "ssudergull");
+  const [username2, setUsername2] = useState(initialUser2 || "");
   const [status2, setStatus2] = useState<ValidationStatus>("idle");
   const [error2, setError2] = useState<string | null>(null);
   const { language, setLanguage } = useLanguage();
@@ -37,13 +37,29 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
 
   const timer1Ref = useRef<NodeJS.Timeout | null>(null);
   const timer2Ref = useRef<NodeJS.Timeout | null>(null);
+  const input1Ref = useRef<HTMLInputElement | null>(null);
+  const input2Ref = useRef<HTMLInputElement | null>(null);
   const reqId1Ref = useRef(0);
   const reqId2Ref = useRef(0);
 
+  const syncUsername1 = useCallback((val: string) => {
+    setUsername1(val);
+    if (input1Ref.current && input1Ref.current.value !== val) {
+      input1Ref.current.value = val;
+    }
+  }, []);
+
+  const syncUsername2 = useCallback((val: string) => {
+    setUsername2(val);
+    if (input2Ref.current && input2Ref.current.value !== val) {
+      input2Ref.current.value = val;
+    }
+  }, []);
+
   useEffect(() => {
-    if (initialUser1) setUsername1(initialUser1);
-    if (initialUser2) setUsername2(initialUser2);
-  }, [initialUser1, initialUser2]);
+    if (initialUser1) syncUsername1(initialUser1);
+    if (initialUser2) syncUsername2(initialUser2);
+  }, [initialUser1, initialUser2, syncUsername1, syncUsername2]);
 
   useEffect(() => {
     return () => {
@@ -61,7 +77,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
     }
 
     setQuoteIndex(null);
-    const totalQuotes = HERO_TRANSLATIONS.en.loadingQuotes.length;
+    const totalQuotes = t.loadingQuotes.length;
 
     const interval = setInterval(() => {
       setQuoteIndex((prev) => {
@@ -75,7 +91,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
     }, 2600);
 
     return () => clearInterval(interval);
-  }, [isLoading]);
+  }, [isLoading, t.loadingQuotes.length]);
 
   const loadingQuote =
     quoteIndex === null ? t.initialLoadingQuote : t.loadingQuotes[quoteIndex] || t.initialLoadingQuote;
@@ -130,15 +146,15 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
   );
 
   useEffect(() => {
-    const startUser1 = (initialUser1 || "yasirkocaman").trim();
-    const startUser2 = (initialUser2 || "ssudergull").trim();
+    const startUser1 = (initialUser1 || "").trim();
+    const startUser2 = (initialUser2 || "").trim();
     if (startUser1) {
-      validateUser(startUser1, reqId1Ref, setStatus1, setError1, setUsername1);
+      validateUser(startUser1, reqId1Ref, setStatus1, setError1, syncUsername1);
     }
     if (startUser2) {
-      validateUser(startUser2, reqId2Ref, setStatus2, setError2, setUsername2);
+      validateUser(startUser2, reqId2Ref, setStatus2, setError2, syncUsername2);
     }
-  }, [initialUser1, initialUser2, validateUser]);
+  }, [initialUser1, initialUser2, validateUser, syncUsername1, syncUsername2]);
 
   // If /api/match reports a specific @username as missing/private, clear any stale green tick
   useEffect(() => {
@@ -155,50 +171,74 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
   }, [error, username1, username2]);
 
   // Debounced input handlers with auto URL handle extraction
-  const handleUsername1Change = (val: string) => {
-    let clean = val;
-    if (!val.includes("boxd.it") && (val.includes("letterboxd.com/") || val.startsWith("@") || val.startsWith("http"))) {
-      clean = extractCleanUsername(val);
-    }
-    reqId1Ref.current += 1;
-    setUsername1(clean);
-    setStatus1("idle");
-    setError1(null);
+  const handleUsername1Change = useCallback(
+    (val: string) => {
+      let clean = val;
+      if (!val.includes("boxd.it") && (val.includes("letterboxd.com/") || val.startsWith("@") || val.startsWith("http"))) {
+        clean = extractCleanUsername(val);
+      }
+      reqId1Ref.current += 1;
+      syncUsername1(clean);
+      setStatus1("idle");
+      setError1(null);
 
-    if (timer1Ref.current) clearTimeout(timer1Ref.current);
-    if (clean.trim()) {
-      timer1Ref.current = setTimeout(() => {
-        validateUser(clean, reqId1Ref, setStatus1, setError1, setUsername1);
-      }, 500);
-    }
-  };
+      if (timer1Ref.current) clearTimeout(timer1Ref.current);
+      if (clean.trim()) {
+        timer1Ref.current = setTimeout(() => {
+          validateUser(clean, reqId1Ref, setStatus1, setError1, syncUsername1);
+        }, 500);
+      }
+    },
+    [syncUsername1, validateUser]
+  );
 
-  const handleUsername2Change = (val: string) => {
-    let clean = val;
-    if (!val.includes("boxd.it") && (val.includes("letterboxd.com/") || val.startsWith("@") || val.startsWith("http"))) {
-      clean = extractCleanUsername(val);
-    }
-    reqId2Ref.current += 1;
-    setUsername2(clean);
-    setStatus2("idle");
-    setError2(null);
+  const handleUsername2Change = useCallback(
+    (val: string) => {
+      let clean = val;
+      if (!val.includes("boxd.it") && (val.includes("letterboxd.com/") || val.startsWith("@") || val.startsWith("http"))) {
+        clean = extractCleanUsername(val);
+      }
+      reqId2Ref.current += 1;
+      syncUsername2(clean);
+      setStatus2("idle");
+      setError2(null);
 
-    if (timer2Ref.current) clearTimeout(timer2Ref.current);
-    if (clean.trim()) {
-      timer2Ref.current = setTimeout(() => {
-        validateUser(clean, reqId2Ref, setStatus2, setError2, setUsername2);
-      }, 500);
+      if (timer2Ref.current) clearTimeout(timer2Ref.current);
+      if (clean.trim()) {
+        timer2Ref.current = setTimeout(() => {
+          validateUser(clean, reqId2Ref, setStatus2, setError2, syncUsername2);
+        }, 500);
+      }
+    },
+    [syncUsername2, validateUser]
+  );
+
+  // If the user typed or pasted into either input before React hydration completed, capture and validate it
+  useEffect(() => {
+    const domVal1 = input1Ref.current?.value || "";
+    const domVal2 = input2Ref.current?.value || "";
+    if (!initialUser1 && domVal1.trim() && status1 === "idle") {
+      handleUsername1Change(domVal1);
     }
-  };
+    if (!initialUser2 && domVal2.trim() && status2 === "idle") {
+      handleUsername2Change(domVal2);
+    }
+    // Run on hydration mount (and Strict Mode remount if timer was cleared)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean1 = username1.trim();
-    const clean2 = username2.trim();
-    if (!clean1 || !clean2) return;
-    if (status1 === "invalid" || status2 === "invalid" || status1 === "checking" || status2 === "checking") {
+    const clean1 = (input1Ref.current?.value ?? username1).trim();
+    const clean2 = (input2Ref.current?.value ?? username2).trim();
+    if (!clean1 || !clean2 || isLoading) return;
+    if (status1 === "invalid" || status2 === "invalid") {
       return;
     }
+    if (timer1Ref.current) clearTimeout(timer1Ref.current);
+    if (timer2Ref.current) clearTimeout(timer2Ref.current);
+    reqId1Ref.current += 1;
+    reqId2Ref.current += 1;
     onStartMatch(clean1, clean2);
   };
 
@@ -207,9 +247,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
     !username1.trim() ||
     !username2.trim() ||
     status1 === "invalid" ||
-    status2 === "invalid" ||
-    status1 === "checking" ||
-    status2 === "checking";
+    status2 === "invalid";
 
   return (
     <div className="relative min-h-[100dvh] w-full bg-[#14181C] text-white flex flex-col justify-between items-center px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] select-none">
@@ -280,18 +318,22 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                 </label>
                 <div className="relative flex items-center">
                   <input
+                    ref={input1Ref}
                     id="first-profile-input"
                     type="text"
-                    value={username1}
+                    defaultValue={initialUser1 || ""}
                     placeholder={t.inputPlaceholder}
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
                     onChange={(e) => handleUsername1Change(e.target.value)}
-                    onBlur={() => {
+                    onBlur={(e) => {
                       if (timer1Ref.current) clearTimeout(timer1Ref.current);
-                      if (username1.trim() && status1 !== "valid" && status1 !== "checking") {
-                        validateUser(username1, reqId1Ref, setStatus1, setError1, setUsername1);
+                      const nextTarget = e.relatedTarget as HTMLElement | null;
+                      if (nextTarget?.closest('button[type="submit"]')) return;
+                      const currentVal = (input1Ref.current?.value ?? username1).trim();
+                      if (currentVal && status1 !== "valid" && status1 !== "checking") {
+                        validateUser(currentVal, reqId1Ref, setStatus1, setError1, syncUsername1);
                       }
                     }}
                     required
@@ -343,18 +385,22 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                 </label>
                 <div className="relative flex items-center">
                   <input
+                    ref={input2Ref}
                     id="second-profile-input"
                     type="text"
-                    value={username2}
+                    defaultValue={initialUser2 || ""}
                     placeholder={t.inputPlaceholder}
                     autoCapitalize="none"
                     autoCorrect="off"
                     spellCheck={false}
                     onChange={(e) => handleUsername2Change(e.target.value)}
-                    onBlur={() => {
+                    onBlur={(e) => {
                       if (timer2Ref.current) clearTimeout(timer2Ref.current);
-                      if (username2.trim() && status2 !== "valid" && status2 !== "checking") {
-                        validateUser(username2, reqId2Ref, setStatus2, setError2, setUsername2);
+                      const nextTarget = e.relatedTarget as HTMLElement | null;
+                      if (nextTarget?.closest('button[type="submit"]')) return;
+                      const currentVal = (input2Ref.current?.value ?? username2).trim();
+                      if (currentVal && status2 !== "valid" && status2 !== "checking") {
+                        validateUser(currentVal, reqId2Ref, setStatus2, setError2, syncUsername2);
                       }
                     }}
                     required

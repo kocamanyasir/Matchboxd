@@ -71,5 +71,30 @@ export function upgradeLetterboxdAvatarUrl(rawUrl?: string): string {
   return url;
 }
 
+/**
+ * Extracts a disambiguation release year from the end of a Letterboxd slug (e.g. "dune-2021")
+ * while avoiding false positives when the 4 digits belong to the film's title (e.g. "blade-runner-2049", "wonder-woman-1984").
+ */
+export function extractYearFromSlug(slug?: string, filmTitle?: string): number | undefined {
+  if (!slug) return undefined;
+  const match = slug.trim().toLowerCase().match(/-(\d{4})$/);
+  if (!match) return undefined;
+
+  const year = parseInt(match[1], 10);
+  const maxYear = new Date().getFullYear() + 2;
+  if (isNaN(year) || year < 1888 || year > maxYear) {
+    return undefined;
+  }
+
+  if (filmTitle) {
+    const cleanTitle = filmTitle.replace(/\s*\(\d{4}\)\s*$/, "").trim();
+    if (new RegExp(`(?:^|\\s|[^0-9])${year}$`).test(cleanTitle)) {
+      return undefined;
+    }
+  }
+
+  return year;
+}
+
 
 

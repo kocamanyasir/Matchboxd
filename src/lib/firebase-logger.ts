@@ -13,10 +13,14 @@ export interface ComparisonLogInput {
 function sanitizeLoggedUsername(raw: string): string {
   const trimmed = (raw || "").trim();
   const extracted = !trimmed.includes("boxd.it") ? extractCleanUsername(trimmed) : trimmed;
-  return (extracted || trimmed).toLowerCase().replace(/\s+/g, "");
+  return (extracted || trimmed)
+    .toLowerCase()
+    .replace(/\s+/g, "")
+    .replace(/[^a-z0-9._-]/g, "_");
 }
 
 function formatReadableDocId(user1: string, user2: string, date: Date = new Date()): string {
+  const suffix = Math.random().toString(36).slice(2, 6);
   try {
     const parts = new Intl.DateTimeFormat("en-CA", {
       timeZone: "Europe/Istanbul",
@@ -25,17 +29,18 @@ function formatReadableDocId(user1: string, user2: string, date: Date = new Date
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
+      second: "2-digit",
       hour12: false,
     }).formatToParts(date);
 
     const get = (type: string) => parts.find((p) => p.type === type)?.value || "00";
     const hour = get("hour") === "24" ? "00" : get("hour");
-    return `${get("year")}-${get("month")}-${get("day")}_${hour}:${get("minute")}_${user1}-vs-${user2}`;
+    return `${get("year")}-${get("month")}-${get("day")}_${hour}:${get("minute")}:${get("second")}_${user1}-vs-${user2}_${suffix}`;
   } catch {
     const pad = (n: number) => String(n).padStart(2, "0");
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(
       date.getHours()
-    )}:${pad(date.getMinutes())}_${user1}-vs-${user2}`;
+    )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}_${user1}-vs-${user2}_${suffix}`;
   }
 }
 

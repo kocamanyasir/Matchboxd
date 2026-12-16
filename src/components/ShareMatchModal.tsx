@@ -286,7 +286,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
   const handleCopyLink = () => {
     if (cooldowns.copy) return;
     if (navigator.clipboard && window.isSecureContext) {
-      navigator.clipboard.writeText(shareUrl);
+      navigator.clipboard.writeText(shareUrl).catch(() => {});
     } else {
       const textArea = document.createElement("textarea");
       textArea.value = shareUrl;
@@ -297,8 +297,6 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
     }
     startCooldown("copy");
   };
-
-  if (!isOpen) return null;
 
   const isParallel = result.matchPercentage === 0 || Boolean(result.isGenreMatchFallback);
   const matchTier = getMatchTier(result.matchPercentage, isParallel, language);
@@ -369,6 +367,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
 
   return (
     <AnimatePresence>
+      {isOpen && (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] overflow-hidden overscroll-none">
         {/* Backdrop */}
         <motion.div
@@ -937,6 +936,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
           </div>
         )}
       </div>
+      )}
     </AnimatePresence>
   );
 };

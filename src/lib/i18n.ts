@@ -164,6 +164,10 @@ const EXACT_ERROR_MAP: Record<string, Record<Language, string>> = {
     en: "Letterboxd is busy right now, please try again in a few seconds.",
     tr: "Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin.",
   },
+  "İstek iptal edildi.": {
+    en: "Request was cancelled.",
+    tr: "İstek iptal edildi.",
+  },
 };
 
 export function translateHeroError(rawError: string, lang: Language): string {
@@ -172,10 +176,24 @@ export function translateHeroError(rawError: string, lang: Language): string {
   const exact = EXACT_ERROR_MAP[rawError];
   if (exact) return exact[lang];
 
-  const trNotFound = rawError.match(/^@([^\s.]+) profili bulunamadı\.?$/);
+  const trNotFound = rawError.match(/^@([^\s.]+) profili bulunamadı(?:\s*\(404\))?\.?$/);
   if (trNotFound) {
     return lang === "en"
       ? `No Letterboxd profile found for @${trNotFound[1]}.`
+      : rawError;
+  }
+
+  const trValidNotFound = rawError.match(/^@([^\s.]+) için geçerli bir Letterboxd profili bulunamadı\.?$/);
+  if (trValidNotFound) {
+    return lang === "en"
+      ? `No valid Letterboxd profile found for @${trValidNotFound[1]}.`
+      : rawError;
+  }
+
+  const trPrivate = rawError.match(/^@([^\s.]+) profili gizlidir\.?$/);
+  if (trPrivate) {
+    return lang === "en"
+      ? `@${trPrivate[1]}'s profile is private.`
       : rawError;
   }
 
@@ -417,20 +435,20 @@ export interface DashboardTranslations {
   noHotTakesTitle: string;
   noHotTakesDesc: (u1: string, u2: string) => string;
   loadingWatchlist: string;
-  rouletteRoundsCount: string;
+  rouletteRoundsCount: (count: number) => string;
   rouletteRoundsLoaded: string;
   rouletteBadge: string;
   bulletsLeftParen: (remaining: number) => string;
-  allBulletsSpentParen: string;
+  allBulletsSpentParen: (total: number) => string;
   inBothWatchlists: string;
   mutualTag: string;
   fromWatchlistPrefix: string;
   userWatchlistLink: (user: string) => string;
   rouletteReadyTitle: string;
   rouletteFireHint: string;
-  rouletteEmptyHint: string;
+  rouletteEmptyHint: (total: number) => string;
   rouletteButtonActiveTitle: string;
-  rouletteButtonEmptyTitle: string;
+  rouletteButtonEmptyTitle: (total: number) => string;
   rouletteButtonAria: string;
   rouletteBadgeUpper: string;
   noRecommendationsFound: string;
@@ -458,6 +476,9 @@ export interface DashboardTranslations {
   sortTitleCategory: string;
   sortTitleAsc: string;
   sortTitleDesc: string;
+  sortDirectorCategory: string;
+  sortDirectorAsc: string;
+  sortDirectorDesc: string;
   sortUserRatingCategory: (name: string) => string;
   sortUserHigh: string;
   sortUserHighTitle: (name: string) => string;
@@ -546,12 +567,13 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     noHotTakesDesc: (u1, u2) =>
       `${u1} and ${u2} rated their shared films with consistent scores. No major disagreements found!`,
     loadingWatchlist: "Loading Watchlist from Letterboxd...",
-    rouletteRoundsCount: "6 ROUNDS",
+    rouletteRoundsCount: (count) => `${count} ${count === 1 ? "ROUND" : "ROUNDS"}`,
     rouletteRoundsLoaded: "LOADED",
     rouletteBadge: "Watchlist Roulette",
     bulletsLeftParen: (remaining) =>
       `(${remaining} ${remaining === 1 ? "bullet" : "bullets"} left)`,
-    allBulletsSpentParen: "(All 6 bullets spent)",
+    allBulletsSpentParen: (total) =>
+      `(All ${total} ${total === 1 ? "bullet" : "bullets"} spent)`,
     inBothWatchlists: "In Both of Your Watchlists",
     mutualTag: "(Mutual)",
     fromWatchlistPrefix: "From",
@@ -559,9 +581,11 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     rouletteReadyTitle: "Watchlist Roulette is Ready",
     rouletteFireHint:
       "Click the cylinder on the right to fire — one bullet disappears with each shot.",
-    rouletteEmptyHint: "All 6 bullets spent! Cylinder empty.",
+    rouletteEmptyHint: (total) =>
+      `All ${total} ${total === 1 ? "bullet" : "bullets"} spent! Cylinder empty.`,
     rouletteButtonActiveTitle: "Click to fire & spin",
-    rouletteButtonEmptyTitle: "All 6 bullets spent",
+    rouletteButtonEmptyTitle: (total) =>
+      `All ${total} ${total === 1 ? "bullet" : "bullets"} spent`,
     rouletteButtonAria: "Fire and spin revolver cylinder",
     rouletteBadgeUpper: "WATCHLIST ROULETTE",
     noRecommendationsFound: "No recommendations found",
@@ -589,6 +613,9 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     sortTitleCategory: "Film Title",
     sortTitleAsc: "Film Title (A-Z)",
     sortTitleDesc: "Film Title (Z-A)",
+    sortDirectorCategory: "Director",
+    sortDirectorAsc: "Director (A-Z)",
+    sortDirectorDesc: "Director (Z-A)",
     sortUserRatingCategory: (name) => `${name}'s Rating`,
     sortUserHigh: "Highest Rated",
     sortUserHighTitle: (name) => `${name}: Highest`,
@@ -676,11 +703,11 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     noHotTakesDesc: (u1, u2) =>
       `${u1} ve ${u2} ortak filmlerine birbirine çok yakın puanlar vermiş. Büyük bir fikir ayrılığı yok!`,
     loadingWatchlist: "İzleme Listesi Letterboxd'dan yükleniyor...",
-    rouletteRoundsCount: "6 MERMİ",
+    rouletteRoundsCount: (count) => `${count} MERMİ`,
     rouletteRoundsLoaded: "HAZIR",
     rouletteBadge: "İzleme Listesi Ruleti",
     bulletsLeftParen: (remaining) => `(${remaining} mermi kaldı)`,
-    allBulletsSpentParen: "(6 merminin tamamı bitti)",
+    allBulletsSpentParen: (total) => `(${total} merminin tamamı bitti)`,
     inBothWatchlists: "İkinizin de İzleme Listesinde",
     mutualTag: "(Ortak)",
     fromWatchlistPrefix: "Kaynak:",
@@ -688,9 +715,9 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     rouletteReadyTitle: "İzleme Listesi Ruleti Hazır",
     rouletteFireHint:
       "Ateşlemek için sağdaki şarjörü çevir — her atışta bir mermi azalır.",
-    rouletteEmptyHint: "6 merminin tamamı bitti! Şarjör boş.",
+    rouletteEmptyHint: (total) => `${total} merminin tamamı bitti! Şarjör boş.`,
     rouletteButtonActiveTitle: "Ateşlemek ve döndürmek için tıkla",
-    rouletteButtonEmptyTitle: "6 merminin tamamı bitti",
+    rouletteButtonEmptyTitle: (total) => `${total} merminin tamamı bitti`,
     rouletteButtonAria: "Altıpatlar şarjörünü çevir ve ateşle",
     rouletteBadgeUpper: "İZLEME LİSTESİ RULETİ",
     noRecommendationsFound: "Öneri bulunamadı",
@@ -718,6 +745,9 @@ export const DASHBOARD_TRANSLATIONS: Record<Language, DashboardTranslations> = {
     sortTitleCategory: "Film Adı",
     sortTitleAsc: "Film Adı (A-Z)",
     sortTitleDesc: "Film Adı (Z-A)",
+    sortDirectorCategory: "Yönetmen",
+    sortDirectorAsc: "Yönetmen (A-Z)",
+    sortDirectorDesc: "Yönetmen (Z-A)",
     sortUserRatingCategory: (name) => `${name} Puanı`,
     sortUserHigh: "En Yüksek Puan",
     sortUserHighTitle: (name) => `${name}: En Yüksek`,
