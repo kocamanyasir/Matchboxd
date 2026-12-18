@@ -736,6 +736,8 @@ export async function fetchUserFilms(
   let totalFilms = 72;
   let pagesToFetch = 1;
 
+  let wasRateLimited = false;
+
   for (let page = 1; page <= pagesToFetch; page++) {
     if (page > 1) {
       await sleep(400);
@@ -750,7 +752,8 @@ export async function fetchUserFilms(
       const res = await fetch(pageUrl, { headers, next: { revalidate: 3600 } });
       if (!res.ok) {
         if (res.status === 429 || res.status === 403) {
-          throw new Error("Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin.");
+          wasRateLimited = true;
+          break;
         }
         if (page === 1) {
           throw new Error(`@${cleanUsername} filmleri Letterboxd'den alınamadı (HTTP ${res.status}).`);
@@ -847,6 +850,9 @@ export async function fetchUserFilms(
   }
 
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+  if (wasRateLimited && allUserMovies.length === 0) {
+    throw new Error("Letterboxd şu an yoğun, lütfen birkaç saniye sonra tekrar deneyin.");
+  }
   console.log(
     `[@${cleanUsername}] Tekilleştirilmiş Net Film Sayısı: ${allUserMovies.length} (Geçen süre : ${elapsed}s)`
   );
@@ -887,8 +893,7 @@ export async function fetchLetterboxdProfile(
               e.message.includes("404") ||
               e.message.includes("Page not found") ||
               e.message.includes("Aborted") ||
-              e.message.includes("iptal edildi") ||
-              e.message.includes("yoğun"))
+              e.message.includes("iptal edildi"))
           ) {
             throw e;
           }
@@ -2314,8 +2319,7 @@ export async function compareUserProfiles(
           dualErr.message.includes("404") ||
           dualErr.message.includes("Page not found") ||
           dualErr.message.includes("Aborted") ||
-          dualErr.message.includes("iptal edildi") ||
-          dualErr.message.includes("yoğun"))
+          dualErr.message.includes("iptal edildi"))
       ) {
         throw dualErr;
       }
