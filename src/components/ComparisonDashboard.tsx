@@ -28,6 +28,7 @@ import { AvatarImage } from "./AvatarImage";
 import { normalizeTitle } from "@/lib/username-utils";
 import { getLetterboxdUrl, getPersonLetterboxdUrl, collectWatchedSlugs } from "@/lib/letterboxd-urls";
 import { getApiUrl } from "@/lib/api-config";
+import { playRevolverShotSound, playDryFireClickSound } from "@/lib/roulette-sound";
 import { ShareMatchModal } from "./ShareMatchModal";
 import { useLanguage } from "./LanguageProvider";
 import { DASHBOARD_TRANSLATIONS, HERO_TRANSLATIONS, DashboardTranslations } from "@/lib/i18n";
@@ -1022,16 +1023,27 @@ export const ComparisonDashboard = ({
   const activeMovieIndex = Math.max(0, Math.min(spentBullets - 1, rouletteRecommendations.length - 1));
   const currentRouletteMovie = rouletteRecommendations[activeMovieIndex] || rouletteRecommendations[0];
 
+  const firingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (firingTimerRef.current) clearTimeout(firingTimerRef.current);
+    };
+  }, []);
+
   const handleSpinCylinder = () => {
     if (rouletteRecommendations.length === 0) return;
     if (spentBullets >= bulletsTotal) {
-      // 6 mermi de bittiğinde ateş edilemez; yeniden doldurma (reload) sistemi yok
+      // 6 mermi de bittiğinde ateş edilemez; boş kovan "tık" sesi çalar
+      playDryFireClickSound();
       return;
     }
 
-    // Ateş etme efekti (Muzzle flash & recoil burst)
+    // Altıpatlar ateşleme sesi + görsel efekt (Muzzle flash & recoil burst)
+    playRevolverShotSound();
     setIsFiring(true);
-    setTimeout(() => setIsFiring(false), 380);
+    if (firingTimerRef.current) clearTimeout(firingTimerRef.current);
+    firingTimerRef.current = setTimeout(() => setIsFiring(false), 380);
 
     // Her çevirmede bir mermi harcanır ve saat yönünde 60 derece döner
     setSpentBullets((prev) => prev + 1);
@@ -2382,8 +2394,7 @@ export const ComparisonDashboard = ({
                                       )}
                                     </div>
                                     <span className="text-white font-bold">
-                                      {d.inBothWatchlists}{" "}
-                                      <span className="text-[#00E054] font-normal">{d.mutualTag}</span>
+                                      {d.inBothWatchlists}
                                     </span>
                                   </div>
                                 ) : (
@@ -2806,12 +2817,12 @@ export const ComparisonDashboard = ({
             className="grid grid-cols-1 md:grid-cols-2 gap-4"
           >
             <AnimatePresence mode="popLayout">
-              {displayedMovies.map((movie) => {
+              {displayedMovies.map((movie, idx) => {
                 const letterboxdLink = getLetterboxdUrl(movie);
 
                 return (
                   <motion.a
-                    key={movie.slug || movie.filmTitle}
+                    key={movie.slug || `${movie.filmTitle}-${movie.filmYear ?? ""}-${idx}`}
                     layout
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}

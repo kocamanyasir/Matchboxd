@@ -40,6 +40,7 @@ function MatchboxdApp() {
   }, []);
 
   const handleStartMatch = async (u1: string, u2: string) => {
+    hasAutoStartedRef.current = true;
     matchAbortRef.current?.abort();
     watchlistAbortRef.current?.abort();
     const matchController = new AbortController();
@@ -64,10 +65,24 @@ function MatchboxdApp() {
         signal: matchController.signal,
       });
 
-      const data: ComparisonResult & { error?: string } = await res.json();
+      const contentType = res.headers.get("content-type") || "";
+      let data: (ComparisonResult & { error?: string }) | null = null;
+      if (contentType.includes("application/json")) {
+        data = await res.json();
+      } else {
+        const text = await res.text();
+        try {
+          data = JSON.parse(text);
+        } catch {
+          if (!res.ok) {
+            throw new Error(`Sunucu geçici olarak yanıt veremiyor (HTTP ${res.status}). Lütfen tekrar deneyin.`);
+          }
+          throw new Error("Sunucudan geçersiz yanıt alındı.");
+        }
+      }
 
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to compare profiles.");
+      if (!res.ok || !data) {
+        throw new Error(data?.error || "Failed to compare profiles.");
       }
 
       if (matchController.signal.aborted) return;

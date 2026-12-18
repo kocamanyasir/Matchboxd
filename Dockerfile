@@ -14,28 +14,17 @@ RUN apt-get update && apt-get install -y \
 # Configure Puppeteer to use the pre-installed Debian Chromium binary
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
-    NODE_ENV=production \
     PORT=3000
 
 WORKDIR /app
 
-# Copy dependency manifests
-COPY package*.json ./
-
-# Install all dependencies required to build the Next.js application
-RUN npm ci
-
-# Copy application source code
+# Copy application source and dependency manifests
 COPY . .
 
-# Build Next.js optimized production bundle
-RUN npm run build
+# Install dependencies, build Next.js, and prune devDependencies in a single layer
+RUN npm ci && npm run build && npm prune --omit=dev && rm -rf scratch
 
-# Remove development dependencies to keep memory and disk footprint minimal
-RUN npm prune --production
-
-# Clean scratch directory if present
-RUN rm -rf scratch
+ENV NODE_ENV=production
 
 # Render provides the port via $PORT, defaults to 3000
 EXPOSE 3000

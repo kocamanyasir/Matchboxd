@@ -145,10 +145,10 @@ function extractRatingFromCheerio(
 
   // 2. Explicit data-rating attribute
   const $dataRatingEl = $container.filter("[data-rating]").add($container.find("[data-rating]")).first();
-  const dataRatingRaw = $dataRatingEl.attr("data-rating");
+  const dataRatingRaw = $dataRatingEl.attr("data-rating")?.trim();
   if (dataRatingRaw) {
     const val = parseFloat(dataRatingRaw);
-    if (Number.isInteger(val) && val >= 1 && val <= 10) {
+    if (!dataRatingRaw.includes(".") && Number.isInteger(val) && val >= 1 && val <= 10) {
       return val / 2;
     } else if (!Number.isNaN(val) && val >= 0.5 && val <= 5) {
       return val;
@@ -874,11 +874,11 @@ export async function fetchLetterboxdProfile(
 
   // [u1] Saf HTTP Modu + [b1] In-flight Deduplication
   const getFilmsData = async () => {
-    return b1WithUserDeduplication(cleanUsername, async () => {
+    const sharedPromise = b1WithUserDeduplication(cleanUsername, async () => {
       if (!ENABLE_PURE_HTTP_U1 && typeof window === "undefined") {
         try {
           const { fetchUserFilmsWithBrowser } = await import("./puppeteer-scraper");
-          return await fetchUserFilmsWithBrowser(cleanUsername, maxPages, signal);
+          return await fetchUserFilmsWithBrowser(cleanUsername, maxPages);
         } catch (e: any) {
           if (
             e?.message &&
@@ -896,6 +896,23 @@ export async function fetchLetterboxdProfile(
         }
       }
       return await fetchUserFilms(cleanUsername, maxPages);
+    });
+
+    if (!signal) return sharedPromise;
+    if (signal.aborted) throw new Error("İstek iptal edildi (Aborted).");
+    return new Promise<Awaited<typeof sharedPromise>>((resolve, reject) => {
+      const onAbort = () => reject(new Error("İstek iptal edildi (Aborted)."));
+      signal.addEventListener("abort", onAbort, { once: true });
+      sharedPromise.then(
+        (val) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(val);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(err);
+        }
+      );
     });
   };
 
@@ -1098,12 +1115,18 @@ async function fetchWatchlistHttpOnly(
           });
           if (pageRes.ok) {
             const pageHtml = await pageRes.text();
+            if (pageHtml.includes("Just a moment...") || pageHtml.includes("cf-browser-verification")) {
+              return { items: [], needsBrowser: true };
+            }
             const pageItems = parseWatchlistHtml(pageHtml, cleanUsername, seenSlugs);
             items.push(...pageItems);
             if (!pageHtml.includes(`/watchlist/page/${page + 1}/`) && !pageHtml.includes("paginate-next")) {
               break;
             }
           } else {
+            if (pageRes.status === 403 || pageRes.status === 429) {
+              return { items: [], needsBrowser: true };
+            }
             break;
           }
         } catch {
@@ -1589,14 +1612,18 @@ export function cacheFilmMetadata(
   const effectiveYear = filmYear ?? details.filmYear;
   const cacheKey = effectiveYear ? `${cleanSlug}:${effectiveYear}` : cleanSlug;
   setBoundedFilmDetailsCache(cacheKey, details);
-  setBoundedFilmDetailsCache(cleanSlug, details);
+  if (!effectiveYear) {
+    setBoundedFilmDetailsCache(cleanSlug, details);
+  }
   if (details.posterUrl) {
     if (canonicalPosterCache.size >= MAX_FILM_DETAILS_CACHE) {
       const oldestPoster = canonicalPosterCache.keys().next().value;
       if (oldestPoster !== undefined) canonicalPosterCache.delete(oldestPoster);
     }
     canonicalPosterCache.set(cacheKey, details.posterUrl);
-    canonicalPosterCache.set(cleanSlug, details.posterUrl);
+    if (!effectiveYear) {
+      canonicalPosterCache.set(cleanSlug, details.posterUrl);
+    }
   }
 }
 
@@ -1949,18 +1976,24 @@ export async function ensureAuthenticPosters(
     );
 
     if (fsHits.size > 0) {
+      const fsHitSlugs = new Set<string>();
       for (const movie of needsResolution) {
         if (!movie.slug) continue;
-        const hit = fsHits.get(movie.slug.trim().toLowerCase());
+        const slugKey = movie.slug.trim().toLowerCase();
+        const hit = fsHits.get(slugKey);
         if (hit) {
+          fsHitSlugs.add(slugKey);
           applyDetails(movie, hit);
           cacheFilmMetadata(movie.slug, movie.filmYear, hit);
         }
       }
       remainingToResolve = needsResolution.filter((m) => {
         const hasCorrupt = isCorruptPoster(m.posterUrl);
-        const needsCredits = !m.cast || m.cast.length === 0 || !m.director;
-        return hasCorrupt || needsCredits;
+        if (hasCorrupt || !m.director) return true;
+        // Firestore hit'i zaten geldiyse boş cast (belgesel/kısa film) için tekrar HTTP isteği atma
+        const slugKey = m.slug?.trim().toLowerCase();
+        if (slugKey && fsHitSlugs.has(slugKey)) return false;
+        return !m.cast || m.cast.length === 0;
       });
     }
   }
@@ -2174,7 +2207,7 @@ export async function compareUserProfiles(
         const [avatar1Promise, avatar2Promise, dualScraped] = await Promise.all([
           fetchLetterboxdAvatar(cleanUser1).catch(() => null),
           fetchLetterboxdAvatar(cleanUser2).catch(() => null),
-          scrapeDualUsersWithBrowser(cleanUser1, cleanUser2, maxPages, signal),
+          scrapeDualUsersWithBrowser(cleanUser1, cleanUser2, maxPages),
         ]);
 
         const { user1Data, user2Data } = dualScraped;
@@ -2251,7 +2284,26 @@ export async function compareUserProfiles(
         dualPromise.then((res) => res.user2)
       );
 
-      const { user1: resolvedUser1, user2: resolvedUser2 } = await dualPromise;
+      const { user1: resolvedUser1, user2: resolvedUser2 } = signal
+        ? await new Promise<Awaited<typeof dualPromise>>((resolve, reject) => {
+            if (signal.aborted) {
+              reject(new Error("İstek iptal edildi (Aborted)."));
+              return;
+            }
+            const onAbort = () => reject(new Error("İstek iptal edildi (Aborted)."));
+            signal.addEventListener("abort", onAbort, { once: true });
+            dualPromise.then(
+              (val) => {
+                signal.removeEventListener("abort", onAbort);
+                resolve(val);
+              },
+              (err) => {
+                signal.removeEventListener("abort", onAbort);
+                reject(err);
+              }
+            );
+          })
+        : await dualPromise;
       profile1 = cachedToUserProfile(cleanUser1, resolvedUser1);
       profile2 = cachedToUserProfile(cleanUser2, resolvedUser2);
     } catch (dualErr: any) {

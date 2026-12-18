@@ -288,7 +288,12 @@ class B1ConcurrencyQueue {
 
     if (this.running < this.maxConcurrency) {
       this.running++;
-      return () => this.release();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        this.release();
+      };
     }
 
     console.log(
@@ -298,63 +303,68 @@ class B1ConcurrencyQueue {
     let timer: NodeJS.Timeout | null = null;
     let onAbort: (() => void) | null = null;
 
-    try {
-      await new Promise<void>((resolve, reject) => {
-        let isDone = false;
+    await new Promise<void>((resolve, reject) => {
+      let isDone = false;
 
-        const cleanup = () => {
-          isDone = true;
-          if (timer) clearTimeout(timer);
-          if (signal && onAbort) {
-            signal.removeEventListener("abort", onAbort);
-          }
-          const idx = this.queue.indexOf(resume);
-          if (idx !== -1) {
-            this.queue.splice(idx, 1);
-          }
-        };
+      const cleanup = () => {
+        isDone = true;
+        if (timer) clearTimeout(timer);
+        if (signal && onAbort) {
+          signal.removeEventListener("abort", onAbort);
+        }
+        const idx = this.queue.indexOf(resume);
+        if (idx !== -1) {
+          this.queue.splice(idx, 1);
+        }
+      };
 
-        const resume = () => {
-          if (isDone) return;
+      const resume = (): boolean => {
+        if (isDone) return false;
+        cleanup();
+        resolve();
+        return true;
+      };
+
+      this.queue.push(resume);
+
+      if (signal) {
+        onAbort = () => {
           cleanup();
-          resolve();
+          reject(new Error("İstek iptal edildi (Aborted)."));
         };
+        signal.addEventListener("abort", onAbort);
+      }
 
-        this.queue.push(resume);
+      if (timeoutMs > 0) {
+        timer = setTimeout(() => {
+          cleanup();
+          reject(
+            new Error(
+              "Sunucu şu an çok yoğun. Lütfen birkaç saniye sonra tekrar deneyin."
+            )
+          );
+        }, timeoutMs);
+      }
+    });
 
-        if (signal) {
-          onAbort = () => {
-            cleanup();
-            reject(new Error("İstek iptal edildi (Aborted)."));
-          };
-          signal.addEventListener("abort", onAbort);
-        }
-
-        if (timeoutMs > 0) {
-          timer = setTimeout(() => {
-            cleanup();
-            reject(
-              new Error(
-                "Sunucu şu an çok yoğun. Lütfen birkaç saniye sonra tekrar deneyin."
-              )
-            );
-          }, timeoutMs);
-        }
-      });
-
-      this.running++;
-      return () => this.release();
-    } catch (err) {
-      throw err;
-    }
+    // Slot was transferred directly from release() without decrementing this.running
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.release();
+    };
   }
 
   private release(): void {
-    this.running--;
-    if (this.queue.length > 0) {
-      const next = this.queue.shift();
-      if (next) next();
+    while (this.queue.length > 0) {
+      const next = this.queue.shift() as (() => boolean) | undefined;
+      if (next && next()) {
+        // Slot transferred directly to the woken task; keep this.running unchanged
+        return;
+      }
     }
+    this.running = Math.max(0, this.running - 1);
   }
 
   public async run<T>(fn: Task<T>, options?: B1QueueOptions): Promise<T> {

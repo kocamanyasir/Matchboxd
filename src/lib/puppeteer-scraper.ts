@@ -513,6 +513,19 @@ async function launchStealthBrowser() {
   });
 }
 
+function attachBrowserAbort(browser: any, signal?: AbortSignal): () => void {
+  if (!signal || !browser) return () => {};
+  const onAbort = () => {
+    browser.close().catch(() => {});
+  };
+  if (signal.aborted) {
+    onAbort();
+    return () => {};
+  }
+  signal.addEventListener("abort", onAbort, { once: true });
+  return () => signal.removeEventListener("abort", onAbort);
+}
+
 /**
  * TEK TARAYICI ÖRNEĞİ, ÇİFT SEKME (DUAL TABS / PROMISE.ALL)
  * Tek bir Chromium browser örneği başlatır ve iki kullanıcıyı eş zamanlı sekmelerde kazır.
@@ -532,12 +545,24 @@ export async function scrapeDualUsersWithBrowser(
       }
 
       const browser = await launchStealthBrowser();
+      const detachAbort = attachBrowserAbort(browser, signal);
+      const tabController = new AbortController();
+      const onParentAbort = () => tabController.abort();
+      if (signal) {
+        signal.addEventListener("abort", onParentAbort, { once: true });
+      }
 
       try {
-        // İki kullanıcıyı aynı browser altında ayrı sekmelerde paralel çalıştır ve hataları izole et
+        // İki kullanıcıyı aynı browser altında ayrı sekmelerde paralel çalıştır; biri hata verirse diğerini erken durdur
         const [res1, res2] = await Promise.allSettled([
-          scrapeUserProfileAndFilms(browser, user1, maxPagesCap, signal),
-          scrapeUserProfileAndFilms(browser, user2, maxPagesCap, signal),
+          scrapeUserProfileAndFilms(browser, user1, maxPagesCap, tabController.signal).catch((err) => {
+            tabController.abort();
+            throw err;
+          }),
+          scrapeUserProfileAndFilms(browser, user2, maxPagesCap, tabController.signal).catch((err) => {
+            tabController.abort();
+            throw err;
+          }),
         ]);
 
         const error1 = res1.status === "rejected" ? res1.reason?.message || `@${user1} verileri alınamadı.` : null;
@@ -558,6 +583,10 @@ export async function scrapeDualUsersWithBrowser(
           user2Data: (res2 as PromiseFulfilledResult<UserFilmsScrapeResult>).value,
         };
       } finally {
+        if (signal) {
+          signal.removeEventListener("abort", onParentAbort);
+        }
+        detachAbort();
         // Tarayıcıyı mutlaka kapat
         if (browser) {
           await browser.close().catch(() => {});
@@ -584,10 +613,12 @@ export async function fetchUserFilmsWithBrowser(
       }
 
       const browser = await launchStealthBrowser();
+      const detachAbort = attachBrowserAbort(browser, signal);
 
       try {
         return await scrapeUserProfileAndFilms(browser, username, maxPagesCap, signal);
       } finally {
+        detachAbort();
         if (browser) {
           await browser.close().catch(() => {});
         }
@@ -617,6 +648,7 @@ export async function resolveFilmsWithBrowser(
       }
 
       const browser = await launchStealthBrowser();
+      const detachAbort = attachBrowserAbort(browser, signal);
       const page = await browser.newPage();
 
       try {
@@ -702,6 +734,7 @@ export async function resolveFilmsWithBrowser(
           }
         }
       } finally {
+        detachAbort();
         await page.close().catch(() => {});
         await browser.close().catch(() => {});
       }
@@ -772,9 +805,11 @@ export async function fetchWatchlistWithBrowser(
     async () => {
       if (signal?.aborted) return [];
       const browser = await launchStealthBrowser();
+      const detachAbort = attachBrowserAbort(browser, signal);
       try {
         return await scrapeWatchlistPage(browser, cleanUsername, signal);
       } finally {
+        detachAbort();
         await browser.close().catch(() => {});
       }
     },
@@ -799,6 +834,7 @@ export async function scrapeDualWatchlistsWithBrowser(
     async () => {
       if (signal?.aborted) return { w1: [], w2: [] };
       const browser = await launchStealthBrowser();
+      const detachAbort = attachBrowserAbort(browser, signal);
       try {
         const [r1, r2] = await Promise.allSettled([
           cleanUser1 ? scrapeWatchlistPage(browser, cleanUser1, signal) : Promise.resolve([]),
@@ -809,6 +845,7 @@ export async function scrapeDualWatchlistsWithBrowser(
           w2: r2.status === "fulfilled" ? r2.value : [],
         };
       } finally {
+        detachAbort();
         await browser.close().catch(() => {});
       }
     },

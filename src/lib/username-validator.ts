@@ -8,18 +8,41 @@ export async function resolveBoxdItUrl(shortUrl: string): Promise<string | null>
       target = `https://${target}`;
     }
 
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(target);
+    } catch {
+      return null;
+    }
+
+    const host = parsedTarget.hostname.toLowerCase();
+    if (
+      (parsedTarget.protocol !== "https:" && parsedTarget.protocol !== "http:") ||
+      (host !== "boxd.it" && host !== "www.boxd.it")
+    ) {
+      return null;
+    }
+
     const userAgent =
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
     const tryResolve = async (method: "GET" | "HEAD") => {
-      const res = await fetch(target, {
+      const res = await fetch(parsedTarget.toString(), {
         method,
         redirect: "follow",
         headers: { "User-Agent": userAgent },
+        signal: AbortSignal.timeout(5000),
       });
       const finalUrl = res.url || "";
-      if (finalUrl.includes("letterboxd.com/")) {
-        const match = finalUrl.match(/letterboxd\.com\/([a-zA-Z0-9_-]{2,30})/i);
+      let parsedFinal: URL;
+      try {
+        parsedFinal = new URL(finalUrl);
+      } catch {
+        return null;
+      }
+      const finalHost = parsedFinal.hostname.toLowerCase();
+      if (finalHost === "letterboxd.com" || finalHost === "www.letterboxd.com") {
+        const match = parsedFinal.pathname.match(/^\/([a-zA-Z0-9_-]{2,30})(?:\/|$)/i);
         if (match && match[1]) {
           const captured = match[1].toLowerCase();
           const reserved = [
@@ -57,7 +80,7 @@ export async function resolveUsernameAsync(input: string): Promise<string> {
   const cleanInput = input.trim();
 
   // Step 1 (boxd.it check):
-  if (cleanInput.includes("boxd.it")) {
+  if (/^(?:https?:\/\/)?(?:www\.)?boxd\.it\//i.test(cleanInput)) {
     const resolvedBoxdIt = await resolveBoxdItUrl(cleanInput);
     if (resolvedBoxdIt) {
       return resolvedBoxdIt;

@@ -120,6 +120,9 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
 
       try {
         const res = await fetch(getApiUrl(`/api/validate-username?username=${encodeURIComponent(clean)}`));
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
         const data = await res.json();
 
         // Ignore stale validation response if a newer input/blur triggered another check
@@ -168,7 +171,8 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
     if (extractCleanUsername(username2).toLowerCase() === failedUser) {
       setStatus2("invalid");
     }
-  }, [error, username1, username2]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error]);
 
   // Debounced input handlers with auto URL handle extraction
   const handleUsername1Change = useCallback(
@@ -321,7 +325,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                     ref={input1Ref}
                     id="first-profile-input"
                     type="text"
-                    defaultValue={initialUser1 || ""}
+                    defaultValue={username1}
                     placeholder={t.inputPlaceholder}
                     autoCapitalize="none"
                     autoCorrect="off"
@@ -388,7 +392,7 @@ export const MatchboxdHero: React.FC<MatchboxdHeroProps> = ({
                     ref={input2Ref}
                     id="second-profile-input"
                     type="text"
-                    defaultValue={initialUser2 || ""}
+                    defaultValue={username2}
                     placeholder={t.inputPlaceholder}
                     autoCapitalize="none"
                     autoCorrect="off"

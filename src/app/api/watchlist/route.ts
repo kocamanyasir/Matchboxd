@@ -22,10 +22,21 @@ async function handleWatchlistRequest(
     );
   }
 
-  const [cleanUser1, cleanUser2] = await Promise.all([
+  const [rawClean1, rawClean2] = await Promise.all([
     typeof user1 === "string" && user1.trim() ? resolveUsernameAsync(user1) : Promise.resolve(""),
     typeof user2 === "string" && user2.trim() ? resolveUsernameAsync(user2) : Promise.resolve(""),
   ]);
+
+  const USERNAME_RE = /^[a-zA-Z0-9_-]{2,30}$/;
+  const cleanUser1 = rawClean1 && USERNAME_RE.test(rawClean1) ? rawClean1 : "";
+  const cleanUser2 = rawClean2 && USERNAME_RE.test(rawClean2) ? rawClean2 : "";
+
+  if ((rawClean1 && !cleanUser1) || (rawClean2 && !cleanUser2)) {
+    return withCors(
+      NextResponse.json({ error: "Invalid Letterboxd username format." }, { status: 400 }),
+      req
+    );
+  }
 
   if (!cleanUser1 && !cleanUser2) {
     return withCors(
@@ -83,7 +94,7 @@ export async function GET(req: NextRequest) {
     }
     console.error("Watchlist API error:", err);
     return withCors(
-      NextResponse.json({ error: err.message || "Failed to fetch watchlist" }, { status: 500 }),
+      NextResponse.json({ error: "Failed to fetch watchlist" }, { status: 500 }),
       req
     );
   }
@@ -112,7 +123,7 @@ export async function POST(req: NextRequest) {
     }
     console.error("Watchlist API error:", err);
     return withCors(
-      NextResponse.json({ error: err.message || "Failed to fetch watchlist" }, { status: 500 }),
+      NextResponse.json({ error: "Failed to fetch watchlist" }, { status: 500 }),
       req
     );
   }

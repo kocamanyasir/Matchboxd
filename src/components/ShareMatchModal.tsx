@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import QRCode from "qrcode";
 import { Award, Film, Heart, Flame, Download, Link2, Check, Loader2, X, Share2, ArrowLeftRight } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -86,10 +86,23 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
     setSwappingSlotIndex(null);
   }, [topAgreedMovies, isOpen]);
 
+  const cooldownTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => {
+    const timers = cooldownTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
   const startCooldown = (key: "download" | "share" | "copy") => {
+    if (cooldownTimersRef.current[key]) {
+      clearTimeout(cooldownTimersRef.current[key]);
+    }
     setCooldowns((prev) => ({ ...prev, [key]: true }));
-    setTimeout(() => {
+    cooldownTimersRef.current[key] = setTimeout(() => {
       setCooldowns((prev) => ({ ...prev, [key]: false }));
+      delete cooldownTimersRef.current[key];
     }, 2000);
   };
 
@@ -218,7 +231,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(downloadUrl);
+      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
       startCooldown("download");
     } catch (err) {
       console.error("Download error:", err);
@@ -276,7 +289,7 @@ export const ShareMatchModal: React.FC<ShareMatchModalProps> = ({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(downloadUrl);
+      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
       startCooldown("share");
     } finally {
       setExportingAction(null);

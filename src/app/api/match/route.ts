@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
         err.message.includes("valid"));
     return withCors(
       NextResponse.json(
-        { error: err.message || "Failed to compare Letterboxd accounts." },
+        { error: isUserError ? err.message : "Failed to compare Letterboxd accounts." },
         { status: isUserError ? 400 : 500 }
       ),
       req

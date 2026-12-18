@@ -5,12 +5,23 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGIN || "*")
   .map((s) => s.trim())
   .filter(Boolean);
 
+function isOriginAllowed(requestOrigin: string): boolean {
+  if (!requestOrigin) return false;
+  return ALLOWED_ORIGINS.some((pattern) => {
+    if (pattern === requestOrigin) return true;
+    if (!pattern.includes("*")) return false;
+    // Escape regex special chars except '*', and restrict '*' to valid hostname segments
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)*");
+    return new RegExp(`^${escaped}$`).test(requestOrigin);
+  });
+}
+
 export function getCorsHeaders(req?: NextRequest): Record<string, string> {
   const requestOrigin = req?.headers.get("origin") || "";
-  const isWildcard = ALLOWED_ORIGINS.includes("*") || !requestOrigin;
+  const isWildcard = ALLOWED_ORIGINS.includes("*");
   const allowOrigin = isWildcard
     ? "*"
-    : ALLOWED_ORIGINS.includes(requestOrigin)
+    : isOriginAllowed(requestOrigin)
     ? requestOrigin
     : ALLOWED_ORIGINS[0];
 

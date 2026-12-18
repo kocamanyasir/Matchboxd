@@ -27,7 +27,8 @@ function getCORSFriendlyUrl(url?: string): string {
   if (!url) return DEFAULT_AVATAR;
   if (url.startsWith("/") || url.startsWith("data:")) return url;
   const upgraded = upgradeAvatarUrl(url);
-  if (upgraded.includes("ltrbxd.com") || upgraded.includes("tmdb.org")) {
+  if (upgraded.startsWith("http://") || upgraded.startsWith("https://")) {
+    if (upgraded.includes("wsrv.nl")) return upgraded;
     return `https://wsrv.nl/?url=${encodeURIComponent(upgraded)}&output=png`;
   }
   return upgraded;
