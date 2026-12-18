@@ -1,8 +1,8 @@
 const RAW_API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/+$/, "");
 
 /**
- * Hibrit kurulumda (Frontend Vercel, API Render) tam API URL'sini üretir.
- * NEXT_PUBLIC_API_BASE_URL tanımlı değilse aynı origin'de (/api/...) çalışmaya devam eder.
+ * Returns the full API URL when NEXT_PUBLIC_API_BASE_URL is configured;
+ * otherwise falls back to relative same-origin paths (/api/...).
  */
 export function getApiUrl(path: string): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;

@@ -36,7 +36,7 @@ import {
   validateLetterboxdUsername,
 } from "./username-validator";
 
-// [u1] Vercel-Ready Saf HTTP (Pure HTTP) Modu
+// [u1] Saf HTTP (Pure HTTP) Modu
 // Letterboxd Cloudflare WAF, sayfa 2 ve sonrasındaki istekleri saf fetch ile çağıran istemcilere HTTP 403 (challenge) vermektedir.
 // Bu sebeple Puppeteer + Stealth birincil ve eksiksiz kazıyıcı olarak kullanılır.
 export const ENABLE_PURE_HTTP_U1 = false;
@@ -2194,7 +2194,7 @@ export async function compareUserProfiles(
     profile1 = p1;
     profile2 = p2;
   } else if (ENABLE_PURE_HTTP_U1) {
-    // [u1] Vercel-Ready Saf HTTP Modu:
+    // [u1] Saf HTTP Modu:
     // Chromium/Puppeteer başlatmadan iki kullanıcıyı doğrudan paralel HTTP fetch ile 1-2 saniyede çeker.
     console.log(`[u1] Saf HTTP modu devrede: @${cleanUser1} ve @${cleanUser2} paralel olarak çekiliyor.`);
     const [p1, p2] = await Promise.all([

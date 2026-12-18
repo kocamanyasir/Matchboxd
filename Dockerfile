@@ -1,4 +1,4 @@
-# Production Dockerfile for Matchboxd on Render.com (with Puppeteer & Chromium)
+# Production Dockerfile for Matchboxd (with Puppeteer & Chromium)
 FROM node:20-bookworm-slim
 
 # Install system dependencies, Chromium and international fonts
@@ -26,7 +26,7 @@ RUN npm ci && npm run build && npm prune --omit=dev && rm -rf scratch
 
 ENV NODE_ENV=production
 
-# Render provides the port via $PORT, defaults to 3000
+# Container port (override via $PORT, defaults to 3000)
 EXPOSE 3000
 
 CMD ["npm", "start"]
