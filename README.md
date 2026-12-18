@@ -13,11 +13,11 @@ Enter two Letterboxd handles, profile URLs, or `boxd.it` links to calculate a co
 - **Shareable Match Card:** Exports a downloadable PNG summary card rendered via HTML5 Canvas with a QR link back to the comparison.
 - **EN / TR Support:** Full English and Turkish interface.
 
-## Stack
+## Built With
 
-- **Frontend:** Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, Framer Motion
-- **Scraping & Parsing:** Puppeteer (`puppeteer-extra` + `stealth`), Cheerio, `fast-xml-parser` (RSS fallback)
-- **Caching & Analytics:** In-memory request/profile cache + optional Firebase/Firestore film metadata cache
+- **Framework:** Next.js 14 (App Router), React 18, TypeScript
+- **Styling & Motion:** Tailwind CSS, Framer Motion, Lucide Icons
+- **Graphics & Persistence:** HTML5 Canvas, QRCode, Firebase / Firestore
 
 ## Running Locally
 
@@ -33,13 +33,6 @@ To run a production build locally:
 ```bash
 npm run build
 npm start
-```
-
-### Docker
-
-```bash
-docker build -t matchboxd .
-docker run -p 3000:3000 matchboxd
 ```
 
 ---
